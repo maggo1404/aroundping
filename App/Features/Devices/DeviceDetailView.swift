@@ -52,10 +52,10 @@ struct DeviceDetailView: View {
             ports(device)
             Section("Seen") {
                 LabeledContent("First Seen") {
-                    Text(verbatim: device.firstSeen.formatted(date: .abbreviated, time: .shortened))
+                    Text(verbatim: device.firstSeen.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Color.explanatory)
                 }
                 LabeledContent("Last Seen") {
-                    Text(verbatim: device.lastSeen.formatted(date: .abbreviated, time: .shortened))
+                    Text(verbatim: device.lastSeen.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Color.explanatory)
                 }
             }
             presence(device)
@@ -95,20 +95,23 @@ struct DeviceDetailView: View {
                 Text(verbatim: device.displayName)
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
-                Text(device.type.title).foregroundStyle(.secondary)
+                Text(device.type.title).foregroundStyle(Color.explanatory)
                 if device.isOnline {
                     TintedLabel(title: "Online", symbol: "checkmark.circle.fill", tint: Theme.online)
+                        .labelStyle(CompactLabelStyle())
                 } else {
-                    Label("Offline", systemImage: "moon.zzz").foregroundStyle(Theme.offline)
+                    Label("Offline", systemImage: "moon.zzz")
+                        .labelStyle(CompactLabelStyle())
+                        .foregroundStyle(Color.explanatory)
                 }
             }
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
             if let vendor = device.identity.vendor, !vendor.isEmpty {
-                LabeledContent("Vendor") { Text(verbatim: vendor) }
+                LabeledContent("Vendor") { Text(verbatim: vendor).foregroundStyle(Color.explanatory) }
             }
             if let name = device.identity.model, !name.isEmpty {
-                LabeledContent("Model") { Text(verbatim: name) }
+                LabeledContent("Model") { Text(verbatim: name).foregroundStyle(Color.explanatory) }
             }
             if model.isNew(device) {
                 Button("Mark as Known", systemImage: "checkmark.circle") {
@@ -136,13 +139,14 @@ struct DeviceDetailView: View {
                 CopyRow(title: "NetBIOS Name", value: name)
             }
             if let latency = device.observation.latency {
-                LabeledContent("Response Time") { Text(verbatim: Format.latency(latency)) }
+                LabeledContent("Response Time") { Text(verbatim: Format.latency(latency)).foregroundStyle(Color.explanatory) }
             }
         } header: {
             Text("Addresses")
         } footer: {
             if device.mac == nil {
                 Text("iOS hides MAC addresses. You can enter it with Edit, for example from your router.")
+                    .foregroundStyle(Color.explanatory)
             }
         }
     }
@@ -192,7 +196,7 @@ struct DeviceDetailView: View {
                         Text(verbatim: service.name)
                         Text(verbatim: service.port.map { "\(service.type) · \($0)" } ?? service.type)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.explanatory)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -207,7 +211,7 @@ struct DeviceDetailView: View {
             Section("Open Ports") {
                 ForEach(ports, id: \.self) { port in
                     LabeledContent {
-                        Text(verbatim: PortCatalog.serviceName(for: port) ?? "–")
+                        Text(verbatim: PortCatalog.serviceName(for: port) ?? "–").foregroundStyle(Color.explanatory)
                     } label: {
                         Text(verbatim: String(port)).monospacedDigit()
                     }
@@ -224,12 +228,14 @@ struct DeviceDetailView: View {
             ))
             if device.notifiesOnPresence && !notifyPresence {
                 Text("Presence messages are turned off in AroundPing’s settings. Turn this on to enable them again.")
+                    .foregroundStyle(Color.explanatory)
             }
             if (device.notifiesOnPresence && notifyPresence) || delivery.notificationsDenied {
                 DeliveryHints(state: delivery, appRefreshOn: backgroundRefresh)
             }
         } footer: {
             Text("Checked at each scan while AroundPing is open and during background refresh. iOS decides when that runs, so a message can arrive late or not at all.")
+                .foregroundStyle(Color.explanatory)
         }
     }
 
@@ -287,7 +293,7 @@ private struct CopyRow: View {
         } label: {
             LabeledContent {
                 HStack(spacing: Theme.Spacing.small) {
-                    Text(verbatim: value).monospacedDigit().foregroundStyle(Color.secondary)
+                    Text(verbatim: value).monospacedDigit().foregroundStyle(Color.explanatory)
                     Image(systemName: showsCheckmark ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(Theme.accent)
                         .accessibilityHidden(true)

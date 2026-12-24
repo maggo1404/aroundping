@@ -49,7 +49,7 @@ struct OnboardingView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text(title).font(.headline)
-                Text(text).foregroundStyle(.secondary)
+                Text(text).foregroundStyle(Color.explanatory)
             }
         }
         .accessibilityElement(children: .combine)

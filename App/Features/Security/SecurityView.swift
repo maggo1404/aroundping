@@ -201,10 +201,9 @@ private struct FindingRow: View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text(finding.explanation)
-                Text("What You Can Do").font(.subheadline.weight(.semibold))
+                Text("What You Can Do").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Text(finding.advice)
             }
-            .accessibilityElement(children: .combine)
             if finding.kind == .unknownDevice, let device, !device.isKnown {
                 Button("Mark as Known", systemImage: "checkmark") {
                     var known = device

@@ -28,9 +28,9 @@ struct DeviceRow: View {
                     }
                 }
                 if device.observation.isSelf {
-                    Text("This iPhone").font(.footnote).foregroundStyle(.secondary)
+                    Text("This iPhone").font(.footnote).foregroundStyle(Color.explanatory)
                 } else if !hardware.isEmpty {
-                    Text(verbatim: hardware).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: hardware).font(.footnote).foregroundStyle(Color.explanatory)
                 }
                 HStack(spacing: Theme.Spacing.tight) {
                     Text(verbatim: device.ip.description)
@@ -40,7 +40,7 @@ struct DeviceRow: View {
                     }
                 }
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.explanatory)
                 if typeSize.isAccessibilitySize { status }
             }
             if !typeSize.isAccessibilitySize {
@@ -66,13 +66,14 @@ struct DeviceRow: View {
             }
             if !device.isOnline {
                 Label("Offline", systemImage: "moon.zzz")
-                    .foregroundStyle(Theme.offline)
+                    .foregroundStyle(Color.explanatory)
             } else if let latency = device.observation.latency {
                 Text(verbatim: Format.latency(latency))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.explanatory)
                     .monospacedDigit()
             }
         }
+        .labelStyle(CompactLabelStyle())
         .font(.footnote)
     }
 }

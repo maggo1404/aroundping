@@ -21,7 +21,7 @@ struct AboutView: View {
             }
             Section {
                 NavigationLink("Licences") { LicencesView() }
-                LabeledContent("Version") { Text(verbatim: version) }
+                LabeledContent("Version") { Text(verbatim: version).foregroundStyle(Color.explanatory) }
             }
         }
         .navigationTitle("About and Limits")
@@ -31,7 +31,7 @@ struct AboutView: View {
     private func limit(_ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
             Text(title).font(.headline)
-            Text(text).foregroundStyle(.secondary)
+            Text(text).foregroundStyle(Color.explanatory)
         }
         .accessibilityElement(children: .combine)
     }

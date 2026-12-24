@@ -74,11 +74,11 @@ struct NetworksView: View {
             Text(verbatim: network.subnet.description)
                 .font(.footnote)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.explanatory)
             if let lastScan = network.lastScan {
                 Text("Last scan: \(lastScan.formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.explanatory)
             }
         }
         .accessibilityElement(children: .combine)

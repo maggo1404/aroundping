@@ -32,10 +32,10 @@ struct EventRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: event.deviceName)
-                Text(event.kind.title).font(.footnote).foregroundStyle(.secondary)
+                Text(event.kind.title).font(.footnote).foregroundStyle(Color.explanatory)
                 Text(verbatim: event.date.formatted(date: showsDate ? .abbreviated : .omitted, time: .shortened))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.explanatory)
             }
         }
         .accessibilityElement(children: .combine)

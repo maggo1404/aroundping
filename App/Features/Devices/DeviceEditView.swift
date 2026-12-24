@@ -57,6 +57,7 @@ struct DeviceEditView: View {
                 } footer: {
                     if macIsValid {
                         Text("Needed for Wake-on-LAN. You find it in your router or on the device.")
+                            .foregroundStyle(Color.explanatory)
                     } else {
                         TintedLabel(title: "Enter six pairs of 0–9 and A–F.", symbol: "exclamationmark.circle",
                                     tint: Theme.danger)

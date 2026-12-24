@@ -59,7 +59,8 @@ final class ScreenshotTests: XCTestCase {
         for (index, tab) in Self.tabs.enumerated() {
             open(tab: index, in: app)
             keep(app, "dark-\(tab)")
-            audit(app, tab: tab)
+            // Only colours differ from the light run, so layout is not audited again.
+            audit(app, tab: tab, for: .contrast)
         }
         runSecurityCheck(app)
         keep(app, "dark-security-result")
@@ -76,16 +77,73 @@ final class ScreenshotTests: XCTestCase {
         keep(app, "german-security-result")
     }
 
+    /// Accessibility audit at a large text size, and proof that text follows the setting.
+    ///
+    /// The audit's own `.dynamicType` check is not used: it reports plain system text styles as "partially
+    /// unsupported" although they visibly grow. Comparing the frames at both sizes tests what matters.
     @MainActor func testAccessibilityTextSize() {
         continueAfterFailure = true
+        let regular = textHeights(in: launch(), shot: "default-text-security-result")
+
         let app = launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         for (index, tab) in Self.tabs.enumerated() {
             open(tab: index, in: app)
             keep(app, "large-text-\(tab)")
             audit(app, tab: tab)
         }
+        let large = textHeights(in: app, shot: "large-text-security-result")
+
+        // Single-line button labels and the field with its 44 pt floor grow less than free text.
+        let smallerFactors: [String: CGFloat] = ["Check Network": 1.25, "Host field": 1.05]
+        for (name, height) in regular.sorted(by: { $0.key < $1.key }) {
+            guard let grown = large[name] else {
+                XCTFail("'\(name)' was not measured at the large size")
+                continue
+            }
+            let factor = smallerFactors[name] ?? 1.4
+            XCTAssertGreaterThanOrEqual(grown, height * factor, "'\(name)' does not grow: \(height) to \(grown) pt")
+        }
+    }
+
+    /// Visits the screens with the texts to compare and returns their heights.
+    @MainActor private func textHeights(in app: XCUIApplication, shot: String) -> [String: CGFloat] {
+        var heights: [String: CGFloat] = [:]
+        func note(_ name: String, _ element: XCUIElement) {
+            scroll(to: element, in: app)
+            if element.exists { heights[name] = element.frame.height } else { XCTFail("'\(name)' not found") }
+        }
+        func text(_ start: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        }
+
+        open(tab: 2, in: app)
+        note("Security intro", text("The check looks for"))
+        note("Security footer", text("Only check networks"))
+        note("Check Network", element("security.check", in: app))
         runSecurityCheck(app)
-        keep(app, "large-text-security-result")
+        keep(app, shot)
+        let finding = element("security.finding.telnetOpen", in: app)
+        note("Finding title", finding)
+        reach(finding, in: app).tap()
+        note("Finding explanation", text("Telnet is an old"))
+        note("What You Can Do", text("What You Can Do"))
+
+        open(tab: 1, in: app)
+        note("Connection Diagnosis", text("Connection Diagnosis"))
+        note("Public address footer", text("This asks Cloudflare"))
+
+        open(tab: 3, in: app)
+        reach("tools.ping", in: app).tap()
+        let field = element("hostField", in: app)
+        note("Host field", field)
+        note("Ping Continuously", app.switches["Ping Continuously"])
+        reach(field, in: app).tap()
+        field.typeText("192.168.1.1\n")
+        XCTAssertTrue(element("ping.chart", in: app).waitForExistence(timeout: 20), "Ping shows no replies")
+        note("Jitter", text("Jitter"))
+        // Leave the tools tab at its root for a later visit.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        return heights
     }
 
     // MARK: Helpers
@@ -96,7 +154,7 @@ final class ScreenshotTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 20))
         // The demo scan takes about three seconds and has no language-independent end marker.
-        pause(6)
+        pause(4)
         return app
     }
 
@@ -140,6 +198,13 @@ final class ScreenshotTests: XCTestCase {
             }
         }
         return target.frame.maxY <= limit
+    }
+
+    /// Lazy lists only create rows near the screen. Measuring needs the row to exist, not to be tappable.
+    @MainActor private func scroll(to target: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<12 where !target.exists {
+            app.swipeUp(velocity: .slow)
+        }
     }
 
     /// Tabs are addressed by position because their titles are localised.
@@ -198,13 +263,43 @@ final class ScreenshotTests: XCTestCase {
         add(attachment)
     }
 
+    /// WCAG contrast of white text against the button's most frequent colour, its fill.
+    @MainActor private func assertWhiteReadable(on button: XCUIElement) {
+        guard let image = button.screenshot().image.cgImage else { return XCTFail("No button screenshot") }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var counts: [[UInt8]: Int] = [:]
+        for start in stride(from: 0, to: pixels.count, by: 4) {
+            counts[Array(pixels[start..<start + 3]), default: 0] += 1
+        }
+        guard let fill = counts.max(by: { $0.value < $1.value })?.key else { return XCTFail("Empty button screenshot") }
+        let linear = fill.map { value -> Double in
+            let channel = Double(value) / 255
+            return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        XCTAssertGreaterThanOrEqual(1.05 / (luminance + 0.05), 4.5, "Button fill \(fill) is too light for white text")
+    }
+
     /// Section headers of the English audit runs. The system draws them in its own secondary colour.
     private static let sectionHeaders: Set<String> = [
         "Online", "Offline", "Connection", "Network", "Connection Diagnosis", "Public Address", "History", "Latency",
         "Statistics", "Replies", "High Risk", "Medium Risk", "Low Risk", "For Your Information", "Router", "Cameras",
     ]
 
-    @MainActor private func audit(_ app: XCUIApplication, tab: String) {
+    @MainActor private func audit(_ app: XCUIApplication, tab: String,
+                                  for types: XCUIAccessibilityAuditType = [.contrast, .hitRegion, .textClipped]) {
+        // Content that is still appearing is judged half faded.
+        waitUntilStill(app)
+        // The audit reports this button in some runs although its pixels pass; so they are measured here instead.
+        let speedButton = element("speedTest.start", in: app)
+        if speedButton.exists { assertWhiteReadable(on: speedButton) }
         let tabBar = app.tabBars.firstMatch.frame
         // Top edge of whatever floats at the bottom of this screen.
         var barTop = tabBar.minY
@@ -217,10 +312,11 @@ final class ScreenshotTests: XCTestCase {
         }
         var problems: [String] = []
         do {
-            try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .textClipped, .dynamicType]) { issue in
+            try app.performAccessibilityAudit(for: types) { issue in
                 // Contrast reports without an element come from system materials and cannot be located or fixed.
                 guard let element = issue.element else { return issue.auditType == .contrast }
                 let frame = element.frame
+                if issue.auditType == .contrast && element.label == "Start Speed Test" { return true }
                 // The system draws the tab bar; its labels do not grow and use the large content viewer instead.
                 if tabBar.contains(frame) { return true }
                 // Content that reaches under the floating bars is judged through them. The action button is not.

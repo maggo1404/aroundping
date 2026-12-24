@@ -82,7 +82,7 @@ struct DevicesView: View {
                     Text(verbatim: profile.subnet.description)
                         .font(.subheadline)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.explanatory)
                 }
                 counts
                 if case .scanning(let progress) = model.scanState {
@@ -92,7 +92,7 @@ struct DevicesView: View {
                 } else if let lastScan = model.lastScan {
                     Text("Last scan: \(lastScan.formatted(date: .abbreviated, time: .shortened))")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.explanatory)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,8 +113,9 @@ struct DevicesView: View {
                 TintedLabel(title: "\(new) new", symbol: "sparkle", tint: Theme.warning)
             }
             Label("\(model.devices.count - online) offline", systemImage: "moon.zzz")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.explanatory)
         }
+        .labelStyle(CompactLabelStyle())
         .font(.subheadline)
     }
 

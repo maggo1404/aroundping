@@ -24,6 +24,7 @@ struct SettingsView: View {
                     }
                 } footer: {
                     Text("Repeats the scan while AroundPing is open.")
+                        .foregroundStyle(Color.explanatory)
                 }
                 Section {
                     Toggle("New Devices", isOn: notificationBinding($notifyNewDevices))
@@ -35,11 +36,13 @@ struct SettingsView: View {
                     Text("Notifications")
                 } footer: {
                     Text("Sent after scans while AroundPing is open and after background refreshes. Choose devices for presence messages on their detail page.")
+                        .foregroundStyle(Color.explanatory)
                 }
                 Section {
                     Toggle("Background Refresh", isOn: $backgroundRefresh)
                 } footer: {
                     Text("A short check when iOS allows it. iOS decides when this runs, sometimes only rarely. It isn’t continuous monitoring.")
+                        .foregroundStyle(Color.explanatory)
                 }
                 Section {
                     NavigationLink("Known Networks") { NetworksView() }
