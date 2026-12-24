@@ -6,6 +6,8 @@ seen = []
 for m in re.finditer(r"^(/[^:\n]+):(\d+):(?:\d+:)? error: (.+)$", log, re.M):
     item = (os.path.relpath(m[1]), m[2], m[3])
     if item not in seen: seen.append(item)
+for m in re.finditer(r"^<unknown>:0: error: (.+)$", log, re.M):
+    if ("tests", "0", m[1]) not in seen: seen.append(("tests", "0", m[1]))
 # GitHub keeps ten annotations per step, so the rest goes into one combined message.
 for f, l, t in seen[:8]: print(f"::error file={f},line={l}::{t}")
 if len(seen) > 8: print("::error title=More errors::" + "%0A".join(f"{f}:{l}: {t}" for f, l, t in seen[8:80]))
