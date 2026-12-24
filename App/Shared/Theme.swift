@@ -3,6 +3,10 @@ import SwiftUI
 /// Colours with a fixed meaning. Always pair them with a symbol or text, never colour alone.
 enum Theme {
     static let accent = Color.accentColor
+    /// Fill for prominent buttons: 5.6:1 against their white label in light and dark appearance.
+    static let prominentFill = Color(red: 0x08 / 255, green: 0x75 / 255, blue: 0x6E / 255)
+    /// Amber dark enough for white swipe icons and light rows, light enough for dark rows (over 3:1).
+    static let favorite = Color(red: 0x9A / 255, green: 0x67 / 255, blue: 0)
     static let online = Color.green
     static let offline = Color.secondary
     static let warning = Color.orange
@@ -13,34 +17,5 @@ enum Theme {
         static let small: CGFloat = 8
         static let regular: CGFloat = 16
         static let wide: CGFloat = 24
-    }
-
-    static let cardRadius: CGFloat = 20
-}
-
-/// Grouped content surface. Content is never glass; Liquid Glass stays on bars and floating controls.
-struct Card<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Spacing.regular)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Theme.cardRadius))
-    }
-}
-
-/// One measured value with its caption, read as a single VoiceOver element.
-struct Metric: View {
-    let caption: LocalizedStringKey
-    let value: String
-    var tint: Color = .primary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            Text(caption).font(.footnote).foregroundStyle(.secondary)
-            Text(verbatim: value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(tint)
-        }
-        .accessibilityElement(children: .combine)
     }
 }

@@ -3,11 +3,15 @@ import Foundation
 /// Errors the UI explains to the user. Implementations throw nothing else on purpose.
 public enum NetworkToolError: Error, Hashable, Sendable {
     case noLocalNetwork
+    /// No usable connection at all, neither local nor internet.
+    case offline
     /// The user denied the iOS local network permission.
     case localNetworkDenied
     case hostNotFound(String)
     case invalidInput
     case timedOut
+    /// iOS refused a broadcast (needs a paid-account entitlement) and no address is known to send to instead.
+    case broadcastNotAllowed
     case serverRejected(Int)
     case system(code: Int32)
 }

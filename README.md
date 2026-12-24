@@ -15,9 +15,7 @@ Mit einer kostenlosen Apple-ID läuft die Signatur nach 7 Tagen ab. AltStore ern
 
 - `scripts/kit.sh dev test` testet die Logik in Docker auf Linux.
 - `python3 scripts/build_strings.py && xcodegen generate` erzeugt das Xcode-Projekt auf einem Mac.
-- Commits mit `[ui]` in der Nachricht starten zusätzlich die Simulator-Tests mit Bildschirmfotos.
+- Jeder Push baut die IPA. Simulator-Tests mit Bildschirmfotos laufen im öffentlichen Repo automatisch, im privaten nur mit `[ui]` in der Commit-Nachricht.
 - Ein Tag `v1.0.0` erzeugt ein Release mit IPA.
-
-macOS-Minuten zählen in privaten Repos zehnfach, deshalb laufen die Linux-Prüfungen immer zuerst.
 
 Aufbau und Einschränkungen: [docs/PLAN.md](docs/PLAN.md).

@@ -40,8 +40,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: AroundPing looks for the devices on your network and checks their connections.
-        # Router and device pages on the local network are plain HTTP.
-        NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoads: true }
+        # Router and device pages on the local network are plain HTTP; everything external uses HTTPS.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [aroundping.refresh]
         NSBonjourServices:

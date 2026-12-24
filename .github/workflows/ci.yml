@@ -12,20 +12,28 @@ permissions:
   contents: read
 
 jobs:
-  # Cheap Linux checks first, so broken logic never burns macOS minutes.
+  # Cheap Linux checks first, so broken logic never starts a macOS job.
   kit:
     runs-on: ubuntu-latest
     container: swift:6.3-noble
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - run: swift test --package-path Packages/AroundPingKit
+      - run: swift test --no-parallel --package-path Packages/AroundPingKit
   strings:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - run: python3 scripts/build_strings.py --check
+      # The app depends on these public endpoints; a change there must not go unnoticed, but must not block a build either.
+      - name: Speed test endpoints
+        continue-on-error: true
+        run: |
+          curl -sS -o /dev/null -w 'down %{http_code} %{size_download} bytes\n' 'https://speed.cloudflare.com/__down?bytes=100000'
+          head -c 4096 /dev/zero | curl -sS -o /dev/null -w 'up %{http_code}\n' -X POST --data-binary @- 'https://speed.cloudflare.com/__up'
+          curl -sS -o /dev/null -w 'meta %{http_code}\n' 'https://speed.cloudflare.com/meta'
+          curl -sS -o /dev/null -w 'trace %{http_code}\n' 'https://1.1.1.1/cdn-cgi/trace'
 
   ipa:
     needs: [kit, strings]
@@ -59,10 +67,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: AroundPing-ipa, path: build/AroundPing.ipa, if-no-files-found: error }
 
-  # Simulator run with demo data. On main, tags, manual runs, or when the commit message contains [ui].
+  # Simulator run with demo data. Automatic in a public repository, where macOS runners are free; otherwise with [ui] in the commit message.
   ui:
     needs: [kit, strings]
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ui]')
+    if: ${{ !github.event.repository.private || contains(github.event.head_commit.message, '[ui]') }}
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -70,6 +78,11 @@ jobs:
       - run: brew install xcodegen
         env: { HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1 }
       - run: python3 scripts/build_strings.py && xcodegen generate
+      # Darwin sockets behave differently from Linux, so the kit tests also run here.
+      - name: Kit tests on Darwin
+        run: |
+          set -o pipefail
+          swift test --no-parallel --package-path Packages/AroundPingKit 2>&1 | tee kit.log | tail -40
       - name: UI tests with screenshots
         run: |
           id=$(xcrun simctl list devices available | grep -E 'iPhone (16|17)( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')

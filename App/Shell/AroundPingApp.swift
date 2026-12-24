@@ -1,9 +1,36 @@
 import AroundPingCore
+import AroundPingNet
 import SwiftUI
+import UserNotifications
 
 @main
 struct AroundPingApp: App {
+    private let options: LaunchOptions
+    @State private var model: AppModel
+
+    init() {
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        let options = LaunchOptions()
+        let directory = options.isDemo
+            ? URL.temporaryDirectory.appending(path: "demo-\(UUID().uuidString)", directoryHint: .isDirectory)
+            : URL.applicationSupportDirectory.appending(path: "AroundPing", directoryHint: .isDirectory)
+        // A failure surfaces later as a storage error when the first write fails.
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let model = AppModel(services: options.isDemo ? .demo : .live, store: DataStore(directory: directory),
+                             defaults: AppSettings.store(isDemo: options.isDemo), isDemo: options.isDemo)
+        model.selectedTab = options.tab
+        self.options = options
+        _model = State(initialValue: model)
+    }
+
     var body: some Scene {
-        WindowGroup { Text(verbatim: "AroundPing") }
+        WindowGroup {
+            RootView(options: options)
+                .environment(model)
+                .defaultAppStorage(model.defaults)
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [model = self.model] in
+            await model.backgroundRefresh()
+        }
     }
 }

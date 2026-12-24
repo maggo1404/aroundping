@@ -67,17 +67,20 @@ public struct DeviceObservation: Hashable, Sendable, Codable {
     public var httpServer: String?
     public var httpTitle: String?
     public var openPorts: Set<UInt16>
+    /// Ports whose probe finished in this scan. Only these may turn a remembered open port into a closed one.
+    public var probedPorts: Set<UInt16>
     public var isGateway: Bool
     public var isSelf: Bool
 
     public init(ip: IPv4, latency: TimeInterval? = nil, reverseDNSName: String? = nil, mdnsName: String? = nil,
                 netbiosName: String? = nil, mac: MACAddress? = nil, services: [DiscoveredService] = [],
                 upnp: UPnPDescription? = nil, httpServer: String? = nil, httpTitle: String? = nil,
-                openPorts: Set<UInt16> = [], isGateway: Bool = false, isSelf: Bool = false) {
+                openPorts: Set<UInt16> = [], probedPorts: Set<UInt16> = [],
+                isGateway: Bool = false, isSelf: Bool = false) {
         self.ip = ip; self.latency = latency; self.reverseDNSName = reverseDNSName; self.mdnsName = mdnsName
         self.netbiosName = netbiosName; self.mac = mac; self.services = services; self.upnp = upnp
         self.httpServer = httpServer; self.httpTitle = httpTitle; self.openPorts = openPorts
-        self.isGateway = isGateway; self.isSelf = isSelf
+        self.probedPorts = probedPorts; self.isGateway = isGateway; self.isSelf = isSelf
     }
 }
 
@@ -192,8 +195,10 @@ public struct PortScanProgress: Hashable, Sendable {
     public var total: Int
     /// Set when this step found an open port.
     public var openPort: UInt16?
-    public init(completed: Int, total: Int, openPort: UInt16? = nil) {
-        self.completed = completed; self.total = total; self.openPort = openPort
+    /// true once any port was open or refused. Still false at the end: the host was silent, so nothing is known about its ports.
+    public var hostResponded: Bool
+    public init(completed: Int, total: Int, openPort: UInt16? = nil, hostResponded: Bool) {
+        self.completed = completed; self.total = total; self.openPort = openPort; self.hostResponded = hostResponded
     }
 }
 
@@ -241,14 +246,15 @@ public struct SpeedTestResult: Identifiable, Hashable, Sendable, Codable {
     public var date: Date
     /// Bits per second.
     public var download: Double
-    public var upload: Double
+    /// nil when the upload could not be measured; the download is still valid.
+    public var upload: Double?
     /// Seconds.
     public var latency: TimeInterval
     public var jitter: TimeInterval
     public var kind: NetworkInfo.Kind
     public var provider: String?
     public var serverLocation: String?
-    public init(id: UUID = UUID(), date: Date, download: Double, upload: Double, latency: TimeInterval, jitter: TimeInterval,
+    public init(id: UUID = UUID(), date: Date, download: Double, upload: Double?, latency: TimeInterval, jitter: TimeInterval,
                 kind: NetworkInfo.Kind, provider: String? = nil, serverLocation: String? = nil) {
         self.id = id; self.date = date; self.download = download; self.upload = upload; self.latency = latency
         self.jitter = jitter; self.kind = kind; self.provider = provider; self.serverLocation = serverLocation
