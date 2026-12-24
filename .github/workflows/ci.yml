@@ -49,6 +49,13 @@ jobs:
           mkdir -p build/Payload
           cp -R build/dd/Build/Products/Release-iphoneos/AroundPing.app build/Payload/
           (cd build && zip -qry AroundPing.ipa Payload)
+      - name: Check IPA
+        run: |
+          app=build/Payload/AroundPing.app
+          test "$(plutil -extract MinimumOSVersion raw $app/Info.plist)" = 26.0
+          lipo -archs $app/AroundPing | grep -qx arm64
+          test -d $app/de.lproj && test -f $app/Assets.car
+          ls -lh build/AroundPing.ipa $app
       - uses: actions/upload-artifact@v4
         with: { name: AroundPing-ipa, path: build/AroundPing.ipa, if-no-files-found: error }
 
@@ -72,6 +79,10 @@ jobs:
           status=$?
           xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/shots
           python3 scripts/annotate.py build.log; [ $status -eq 0 ]
+      # Small previews in the log, readable through the API without artifact storage access.
+      - name: Log previews
+        if: always()
+        run: python3 scripts/log_previews.py build/shots
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: build/shots, if-no-files-found: warn }
