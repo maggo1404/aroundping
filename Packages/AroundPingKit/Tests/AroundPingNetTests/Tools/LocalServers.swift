@@ -31,15 +31,29 @@ func tcpListener(backlog: Int32 = 128, port: UInt16 = 0) throws -> (fd: OwnedFD,
 
 /// Answers each datagram with whatever `reply` returns, until cancelled.
 func serveUDP(_ fd: OwnedFD, reply: @escaping @Sendable ([UInt8]) -> [[UInt8]]) -> Task<Void, Never> {
+    serveUDP(fd) { bytes, _ in reply(bytes) }
+}
+
+/// Like the above, also passing the client's port, which tells its sockets apart.
+func serveUDP(_ fd: OwnedFD, reply: @escaping @Sendable ([UInt8], UInt16) -> [[UInt8]]) -> Task<Void, Never> {
     Task {
         while !Task.isCancelled {
             if case .datagram(let bytes, let source?) = Sys.receiveDatagram(fd.raw) {
-                for answer in reply(bytes) { _ = Sys.sendDatagram(fd.raw, answer, to: source) }
+                for answer in reply(bytes, source.port) { _ = Sys.sendDatagram(fd.raw, answer, to: source) }
             } else {
                 _ = await Reactor.shared.wait(fd.raw, for: .readable, until: .after(5))
             }
         }
     }
+}
+
+/// Ports nothing is bound to, so that connecting is refused. A socket that is bound but not listening
+/// would not do: Darwin drops the SYN silently then. Another process can grab such a port at any time,
+/// so callers retry with fresh ones when they find it open.
+func closedTCPPorts(_ count: Int) throws -> [UInt16] {
+    // All are held at once, which makes them distinct, and released on return.
+    let held = try (0..<count).map { _ in try loopbackSocket(type: Sys.stream, proto: Sys.tcp) }
+    return held.map(\.port)
 }
 
 /// Accepts one connection, reads one length-prefixed message and writes the answer in two pieces.

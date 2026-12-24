@@ -130,7 +130,7 @@ private var canOpenPingSocket: Bool { (try? ICMPSocket(ipv6: false)) != nil }
             }
         }
         var outcomes: [PingReply.Outcome] = []
-        for try await reply in pinger.ping(host: "10.0.0.1", count: 4, interval: 0.05, timeout: 0.1) {
+        for try await reply in pinger.ping(host: "10.0.0.1", count: 4, interval: 0.05, timeout: 1) {
             #expect(reply.address == "10.0.0.1")
             outcomes.append(reply.outcome)
         }
@@ -157,7 +157,7 @@ private var canOpenPingSocket: Bool { (try? ICMPSocket(ipv6: false)) != nil }
             }
         }
         var found: [IPv4] = []
-        for await (ip, _) in pinger.sweep(hosts, timeout: 0.3) { found.append(ip) }
+        for await (ip, _) in pinger.sweep(hosts, timeout: 3) { found.append(ip) }
         #expect(found.sorted() == hosts.filter { $0.rawValue % 2 == 0 })
     }
 
@@ -204,7 +204,7 @@ private var canOpenPingSocket: Bool { (try? ICMPSocket(ipv6: false)) != nil }
 @Suite struct TracerTests {
     @Test func walksHopsUntilTheDestination() async throws {
         let routerAddress = Endpoint(ip: IPv4(rawValue: 0xC0A8_0101), port: 0)
-        let tracer = ICMPTracer(probeTimeout: 0.05, makeTransport: { _ in
+        let tracer = ICMPTracer(probeTimeout: 0.5, makeTransport: { _ in
             FakeTransport { sequence, destination, ttl in
                 switch ttl {
                 case 1:

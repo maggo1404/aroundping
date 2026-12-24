@@ -25,6 +25,20 @@ private func client(port: UInt16, timeout: TimeInterval = 5, systemTimeout: Time
     DNSClient(port: port, timeout: timeout, systemTimeout: systemTimeout, fallback: "localhost") { "127.0.0.1" }
 }
 
+// @unchecked: guarded by `lock`.
+private final class PortLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ports: [UInt16] = []
+    var count: Int { lock.withLock { ports.count } }
+
+    func isFirst(_ port: UInt16) -> Bool {
+        lock.withLock {
+            if !ports.contains(port) { ports.append(port) }
+            return ports.first == port
+        }
+    }
+}
+
 @Suite struct DNSClientTests {
     @Test func udpAnswerFromSystemServerIgnoringWrongID() async throws {
         let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
@@ -61,7 +75,7 @@ private func client(port: UInt16, timeout: TimeInterval = 5, systemTimeout: Time
         let lookup = Task {
             try await client(port: port, timeout: 30).query("example.com", type: .a, server: "127.0.0.1")
         }
-        for _ in 0..<200 where received.value == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 where received.value == 0 { try await Task.sleep(for: .milliseconds(10)) }
         lookup.cancel()
         await #expect(throws: CancellationError.self) { _ = try await lookup.value }
         #expect(await closed.value)
@@ -70,20 +84,20 @@ private func client(port: UInt16, timeout: TimeInterval = 5, systemTimeout: Time
     @Test(arguments: [true, false])
     func fallsBackWhenTheSystemServerIsSilentOrRefuses(silent: Bool) async throws {
         let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
-        let queries = Counter()
-        let task = serveUDP(server.fd) { query in
-            let number = queries.next()
-            // Silent: both datagrams to the system server go unanswered.
-            if silent, number <= 2 { return [] }
-            if !silent, number == 1 { return [response(to: query, flags: 0x8185, addresses: [])] }
-            return [response(to: query)]
+        // The system server and the fallback are asked from different sockets. Deciding by the source
+        // port instead of by the order of arrival keeps retransmissions under load from mattering.
+        let ports = PortLog()
+        let task = serveUDP(server.fd) { query, port in
+            guard ports.isFirst(port) else { return [response(to: query)] }
+            return silent ? [] : [response(to: query, flags: 0x8185, addresses: [])]
         }
         defer { task.cancel() }
-        let answer = try await client(port: server.port, systemTimeout: 0.6)
+        // A refusal arrives at once, so only the silent case needs a short system timeout.
+        let answer = try await client(port: server.port, systemTimeout: silent ? 0.6 : 10)
             .query("example.com", type: .a, server: nil)
         #expect(answer.server == "localhost")
         #expect(answer.records.count == 1)
-        #expect(queries.value == (silent ? 3 : 2))
+        #expect(ports.count == 2)
     }
 
     @Test func oneLostPacketStaysWithTheSystemServer() async throws {

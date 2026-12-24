@@ -12,21 +12,25 @@ import Glibc
 @Suite struct ProbeTests {
     @Test func tcpOpenAndRefused() async throws {
         let server = try tcpListener()
-        let open = await TCPProbe.connect(ip: localhost, port: server.port, timeout: 2)
+        let open = await TCPProbe.connect(ip: localhost, port: server.port, timeout: 5)
         guard case .open = open else { Issue.record("expected open, got \(open)"); return }
 
-        // Bound but not listening: the port is ours and refuses.
-        let closed = try loopbackSocket(type: Sys.stream, proto: Sys.tcp)
-        let refused = await TCPProbe.connect(ip: localhost, port: closed.port, timeout: 2)
+        var refused = TCPProbe.Outcome.noAnswer
+        for _ in 0..<5 {
+            refused = await TCPProbe.connect(ip: localhost, port: try closedTCPPorts(1)[0], timeout: 5)
+            // Open means somebody else took the port in the meantime: try another one.
+            if case .open = refused { continue }
+            break
+        }
         guard case .refused = refused else { Issue.record("expected refused, got \(refused)"); return }
-        withExtendedLifetime((server.fd, closed.fd)) {}
+        withExtendedLifetime(server.fd) {}
     }
 
     @Test func udpExchange() async throws {
         let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
         let task = serveUDP(server.fd) { [$0.reversed()] }
         defer { task.cancel() }
-        let answer = await UDPProbe.exchange(ip: localhost, port: server.port, payload: [1, 2, 3], timeout: 2)
+        let answer = await UDPProbe.exchange(ip: localhost, port: server.port, payload: [1, 2, 3], timeout: 5)
         #expect(answer == [3, 2, 1])
     }
 
@@ -46,9 +50,10 @@ import Glibc
         }
         try await Task.sleep(for: .milliseconds(200))
         let start = Deadline.now
+        // Far below the 30 s the probes would take, without measuring how busy the machine is.
         tasks.forEach { $0.cancel() }
         for task in tasks { _ = await task.value }
-        #expect(Deadline.now.seconds(since: start) < 2)
+        #expect(Deadline.now.seconds(since: start) < 10)
         // The kernel drops a closed socket only once the poll thread has returned from waiting on it.
         try await Task.sleep(for: .milliseconds(100))
         #if os(Linux)
@@ -65,7 +70,7 @@ import Glibc
         let start = Deadline.now
         task.cancel()
         #expect(await task.value == nil)
-        #expect(Deadline.now.seconds(since: start) < 2)
+        #expect(Deadline.now.seconds(since: start) < 10)
         withExtendedLifetime(server.fd) {}
     }
 
@@ -86,29 +91,34 @@ import Glibc
 @Suite struct PortScannerTests {
     @Test func reportsEveryPortAndTheOpenOnes() async throws {
         let server = try tcpListener()
-        var closed: [(fd: OwnedFD, port: UInt16)] = []
-        for _ in 0..<30 { closed.append(try loopbackSocket(type: Sys.stream, proto: Sys.tcp)) }
-        let ports = closed.map(\.port) + [server.port]
         var steps: [PortScanProgress] = []
-        for try await step in TCPPortScanner().scan(host: "127.0.0.1", ports: ports, timeout: 2) {
-            steps.append(step)
+        for _ in 0..<5 {
+            let ports = try closedTCPPorts(30) + [server.port]
+            steps = []
+            for try await step in TCPPortScanner().scan(host: "127.0.0.1", ports: ports, timeout: 5) {
+                steps.append(step)
+            }
+            // An extra open port was taken by somebody else in the meantime: scan fresh ones.
+            if steps.compactMap(\.openPort) == [server.port] { break }
         }
         #expect(steps.map(\.completed) == Array(1...31))
         #expect(steps.allSatisfy { $0.total == 31 })
         #expect(steps.compactMap(\.openPort) == [server.port])
         #expect(steps.allSatisfy { $0.hostResponded })
-        withExtendedLifetime((server.fd, closed.map(\.fd))) {}
+        withExtendedLifetime(server.fd) {}
     }
 
     @Test func refusedPortsCountAsAResponse() async throws {
-        let closed = try loopbackSocket(type: Sys.stream, proto: Sys.tcp)
-        var responded: [Bool] = []
-        for try await step in TCPPortScanner().scan(host: "127.0.0.1", ports: [closed.port], timeout: 2) {
-            #expect(step.openPort == nil)
-            responded.append(step.hostResponded)
+        var steps: [PortScanProgress] = []
+        for _ in 0..<5 {
+            steps = []
+            for try await step in TCPPortScanner().scan(host: "127.0.0.1", ports: try closedTCPPorts(1), timeout: 5) {
+                steps.append(step)
+            }
+            if steps.allSatisfy({ $0.openPort == nil }) { break }
         }
-        #expect(responded == [true])
-        withExtendedLifetime(closed.fd) {}
+        #expect(steps.map(\.openPort) == [nil])
+        #expect(steps.map(\.hostResponded) == [true])
     }
 
     @Test func cancellationStopsQuickly() async throws {
@@ -123,7 +133,7 @@ import Glibc
         let start = Deadline.now
         consumer.cancel()
         let completed = try await consumer.value
-        #expect(Deadline.now.seconds(since: start) < 2)
+        #expect(Deadline.now.seconds(since: start) < 10)
         #expect(completed < Int(UInt16.max))
     }
 

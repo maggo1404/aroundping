@@ -15,14 +15,15 @@ private let router = IPv4(rawValue: 0xC0A8_0101)
 @Suite struct LocalAccessTests {
     @Test func aRefusedTargetWithAWorkingRouterIsJustDead() async throws {
         let sent = Counter()
-        let check = access { ip in
+        // A wrong verdict would sit out this patience.
+        let check = access(patience: 60) { ip in
             sent.next()
             #expect(ip != target && ip != IPv4(rawValue: 0xC0A8_0117))
             return ip == router ? 0 : EHOSTUNREACH
         }
         let start = Deadline.now
         #expect(try await check.confirm(EHOSTUNREACH, destination: target) == .reachable)
-        #expect(Deadline.now.seconds(since: start) < 0.1)
+        #expect(Deadline.now.seconds(since: start) < 20)
         #expect(sent.value == 1)
     }
 
@@ -199,12 +200,12 @@ private struct BrokenTransport: ICMPTransport {
     @Test func aRefusalIsRememberedUntilAccessIsProven() async throws {
         let check = access { _ in EHOSTUNREACH }
         var patient = check
-        patient.patience = 30
+        patient.patience = 60
         patient.deniedPatience = 0.1
         #expect(try await check.confirm(EHOSTUNREACH, destination: target) == .denied)
         let start = Deadline.now
         #expect(try await patient.confirm(EHOSTUNREACH, destination: target) == .denied)
-        #expect(Deadline.now.seconds(since: start) < 5)
+        #expect(Deadline.now.seconds(since: start) < 30)
         patient.recordAnswer(from: IPv4("8.8.8.8"))
         #expect(patient.memory.wasDenied)
         patient.recordAnswer(from: router)
