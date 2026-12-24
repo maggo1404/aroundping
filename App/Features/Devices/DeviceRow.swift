@@ -10,11 +10,15 @@ struct DeviceRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.regular) {
+        // At accessibility sizes an icon column would leave the name too little width.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.tight))
+            : AnyLayout(HStackLayout(spacing: Theme.Spacing.regular))
+        return layout {
             Image(systemName: device.type.symbol)
                 .font(.title3)
                 .foregroundStyle(device.isOnline ? Theme.accent : Theme.offline)
-                .frame(minWidth: 32)
+                .frame(minWidth: typeSize.isAccessibilitySize ? nil : 32)
                 .accessibilityLabel(Text(device.type.title))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Theme.Spacing.tight) {

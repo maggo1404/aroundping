@@ -133,6 +133,8 @@ struct DiagnosisSection: View {
                         .foregroundStyle(verdict.isProblem ? Theme.warning : Theme.online)
                 }
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                // One element, or the identifier lands on the hidden icon first.
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("diagnosis.verdict")
             }
             ForEach(ConnectivityCheck.Target.allCases, id: \.self) { target in
