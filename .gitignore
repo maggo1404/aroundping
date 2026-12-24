@@ -1,0 +1,8 @@
+.DS_Store
+.build*/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+build/
+App/Resources/Localizable.xcstrings
+__pycache__/

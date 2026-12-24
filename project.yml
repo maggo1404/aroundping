@@ -1,0 +1,104 @@
+name: AroundPing
+options:
+  bundleIdPrefix: info.aroundping
+  deploymentTarget: { iOS: "26.0" }
+  developmentLanguage: en
+  createIntermediateGroups: true
+packages:
+  AroundPingKit: { path: Packages/AroundPingKit }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  AroundPing:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: ["L10n/**"]
+    dependencies:
+      - { package: AroundPingKit, product: AroundPingCore }
+      - { package: AroundPingKit, product: AroundPingNet }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: info.aroundping.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: AroundPing
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, de]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: AroundPing looks for the devices on your network and checks their connections.
+        # Router and device pages on the local network are plain HTTP.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoads: true }
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [aroundping.refresh]
+        NSBonjourServices:
+          - _airplay._tcp
+          - _raop._tcp
+          - _googlecast._tcp
+          - _spotify-connect._tcp
+          - _sonos._tcp
+          - _hap._tcp
+          - _hap._udp
+          - _matter._tcp
+          - _matterc._udp
+          - _homekit._tcp
+          - _companion-link._tcp
+          - _device-info._tcp
+          - _ipp._tcp
+          - _ipps._tcp
+          - _printer._tcp
+          - _pdl-datastream._tcp
+          - _scanner._tcp
+          - _uscan._tcp
+          - _smb._tcp
+          - _afpovertcp._tcp
+          - _nfs._tcp
+          - _ftp._tcp
+          - _ssh._tcp
+          - _sftp-ssh._tcp
+          - _rfb._tcp
+          - _http._tcp
+          - _https._tcp
+          - _workstation._tcp
+          - _adisk._tcp
+          - _androidtvremote2._tcp
+          - _amzn-wplay._tcp
+          - _hue._tcp
+          - _shelly._tcp
+          - _esphomelib._tcp
+          - _home-assistant._tcp
+          - _mqtt._tcp
+          - _axis-video._tcp
+          - _rtsp._tcp
+          - _nvstream._tcp
+          - _plexmediasvr._tcp
+          - _octoprint._tcp
+          - _wled._tcp
+          - _fbx-api._tcp
+  AroundPingUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppUITests]
+    dependencies: [{ target: AroundPing }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: info.aroundping.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  AroundPing:
+    build: { targets: { AroundPing: all, AroundPingUITests: [test] } }
+    test: { targets: [AroundPingUITests] }
