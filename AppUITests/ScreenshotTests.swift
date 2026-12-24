@@ -101,6 +101,53 @@ final class ScreenshotTests: XCTestCase {
         audit(app, screen: "subnet calculator")
     }
 
+    /// The screens the flows above do not pass.
+    @MainActor func testFurtherScreens() {
+        continueAfterFailure = true
+        let app = launch()
+        element("history-button", in: app).tap()
+        XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5), "No history")
+        keep(app, "light-history")
+        audit(app, screen: "history")
+        back(app)
+
+        reach("device-row-192.168.178.1", in: app).tap()
+        let edit = app.navigationBars.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "No device detail")
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["Edit Device"].waitForExistence(timeout: 5), "No editor")
+        keep(app, "light-device-edit")
+        audit(app, screen: "device edit")
+        app.navigationBars["Edit Device"].buttons["Cancel"].tap()
+
+        open(tab: 3, in: app)
+        openTool("tools.ports", host: "192.168.178.1", in: app)
+        XCTAssertTrue(app.staticTexts["Open Ports"].waitForExistence(timeout: 10), "No port scan result")
+        waitUntilFinished(app)
+        keep(app, "light-tools-ports")
+        audit(app, screen: "port scan")
+        back(app)
+
+        reach("tools.wol", in: app).tap()
+        XCTAssertTrue(app.navigationBars["Wake-on-LAN"].waitForExistence(timeout: 5), "No Wake-on-LAN")
+        keep(app, "light-tools-wol")
+        audit(app, screen: "Wake-on-LAN")
+    }
+
+    /// Demo mode shows the welcome only on request and does not remember that it was seen.
+    @MainActor func testOnboarding() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-onboarding"]
+        app.launch()
+        let proceed = app.buttons["Continue"]
+        XCTAssertTrue(proceed.waitForExistence(timeout: 20), "No welcome")
+        keep(app, "light-onboarding")
+        audit(app, screen: "onboarding")
+        proceed.tap()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "The app does not open")
+    }
+
     @MainActor func testDarkAppearance() {
         continueAfterFailure = true
         let app = launch(["-dark"])
@@ -141,14 +188,15 @@ final class ScreenshotTests: XCTestCase {
         }
         let large = textHeights(in: app, shot: "large-text-security-result")
 
-        // Single-line button labels and the field with its 44 pt floor grow less than free text.
-        let smallerFactors: [String: CGFloat] = ["Check Network": 1.25, "Host field": 1.05]
+        // Single-line button labels and the field with its 44 pt floor grow less than free text. The device row
+        // gets taller from stacking alone (about 1.6 times), so it has to grow well beyond that.
+        let otherFactors: [String: CGFloat] = ["Check Network": 1.25, "Host field": 1.05, "Device row": 2.2]
         for (name, height) in regular.sorted(by: { $0.key < $1.key }) {
             guard let grown = large[name] else {
                 XCTFail("'\(name)' was not measured at the large size")
                 continue
             }
-            let factor = smallerFactors[name] ?? 1.4
+            let factor = otherFactors[name] ?? 1.4
             XCTAssertGreaterThanOrEqual(grown, height * factor, "'\(name)' does not grow: \(height) to \(grown) pt")
         }
     }
@@ -164,7 +212,7 @@ final class ScreenshotTests: XCTestCase {
 
         open(tab: 0, in: app)
         note("Device count", app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+ online")).firstMatch)
-        // The row is one element with name, hardware and address.
+        // The row is one element, so its name cannot be measured alone.
         note("Device row", element("device-row-192.168.178.1", in: app))
 
         open(tab: 2, in: app)
@@ -242,6 +290,11 @@ final class ScreenshotTests: XCTestCase {
 
     /// Body, explanatory, header, value and button text, measured in the pixels. Ends on the tools tab's root.
     @MainActor private func assertKeyColours(_ app: XCUIApplication) {
+        // A value in the shared value row.
+        open(tab: 0, in: app)
+        reach("device-row-192.168.178.1", in: app).tap()
+        assertReadable(app.staticTexts["AVM"], in: app)
+        back(app)
         open(tab: 1, in: app)
         assertReadable(app.staticTexts["Connection Diagnosis"], in: app)
         assertReadable(text(beginning: "Checks your router", in: app), in: app)

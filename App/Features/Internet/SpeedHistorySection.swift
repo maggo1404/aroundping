@@ -25,10 +25,26 @@ struct SpeedHistorySection: View {
         let download = String(localized: "Download")
         let upload = String(localized: "Upload")
         let points = Array(history.prefix(30).reversed())
+        let first = points.first?.date ?? .now
+        let last = points.last?.date ?? first
+        let span = last.timeIntervalSince(first)
+        // Room beside the outer marks, so their labels are not cut off.
+        let room = max(span * 0.15, 60)
+        let middle = first.addingTimeInterval(span / 2)
+        // Marks closer than this would overlap or repeat the same minute.
+        let marks = span >= 180 ? [first, middle, last] : [middle]
+        let style: Date.FormatStyle = span > 20 * 3600 ? .dateTime.day().month() : .dateTime.hour().minute()
         return Chart(points) { result in
             line(result, result.download, download)
             if let bits = result.upload {
                 line(result, bits, upload)
+            }
+        }
+        .chartXScale(domain: first.addingTimeInterval(-room)...last.addingTimeInterval(room))
+        .chartXAxis {
+            AxisMarks(values: marks) {
+                AxisGridLine()
+                AxisValueLabel(format: style, anchor: .top)
             }
         }
         .chartYAxisLabel { Text(verbatim: "Mbit/s") }

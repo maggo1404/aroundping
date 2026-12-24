@@ -106,6 +106,8 @@ struct DeviceDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            // The content is centred, so the separator must not start at the first text.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .accessibilityElement(children: .combine)
             if let vendor = device.identity.vendor, !vendor.isEmpty {
                 LabeledContent("Vendor", explained: vendor)

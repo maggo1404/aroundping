@@ -243,6 +243,7 @@ struct DevicesView: View {
             NavigationLink(value: DeviceRoute.history) {
                 Label("History", systemImage: "clock.arrow.circlepath")
             }
+            .accessibilityIdentifier("history-button")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {

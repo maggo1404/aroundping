@@ -84,6 +84,8 @@ struct InternetView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, Theme.Spacing.regular)
+            // The content is centred, so the separator must not start at the first text.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
             .accessibilityIdentifier("speedTest.live")
