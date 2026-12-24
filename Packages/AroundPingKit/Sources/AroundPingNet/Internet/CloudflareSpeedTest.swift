@@ -12,6 +12,9 @@ public struct CloudflareSpeedTest: SpeedTesting {
         var phaseDuration: TimeInterval = 9
         var streams = 4
         var latencySamples = 9
+        var latencyTimeout: TimeInterval = 5
+        /// How long nothing may move before the connection counts as lost; nil = half the phase.
+        var stallTimeout: TimeInterval?
         /// Mobile data is paid for: a phase ends once this much has moved.
         var cellularByteCap = 250_000_000
         var isConnected: @Sendable () -> Bool = { LocalNetwork.hasConnection(InterfaceAddress.all()) }
@@ -83,7 +86,7 @@ public struct CloudflareSpeedTest: SpeedTesting {
         var failures = 0
         for _ in 0..<configuration.latencySamples {
             try Task.checkCancellation()
-            let outcome = await session.run(request("/__down?bytes=0", kind: kind, timeout: 5))
+            let outcome = await session.run(request("/__down?bytes=0", kind: kind, timeout: configuration.latencyTimeout))
             if outcome.status == 200, let time = outcome.responseTime {
                 samples.append(time)
             } else {
@@ -191,9 +194,10 @@ public struct CloudflareSpeedTest: SpeedTesting {
                 // The server stopped us: what moved until then is valid, the wait afterwards is not.
                 samples = Array(samples.prefix(lastMove + 1))
             } else {
-                // Every stream gave up, or nothing moved for half the phase: the connection is gone.
+                // Every stream gave up, or nothing moved for too long: the connection is gone.
                 let gaveUp = failure != nil && time < duration
-                let stalled = time - (samples.isEmpty ? time : samples[lastMove].time) >= duration / 2
+                let stalled = time - (samples.isEmpty ? time : samples[lastMove].time)
+                    >= configuration.stallTimeout ?? duration / 2
                 if gaveUp || stalled { throw failure ?? NetworkToolError.timedOut }
             }
         }

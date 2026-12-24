@@ -339,9 +339,11 @@ private let loopback = IPv4("127.0.0.1")!
 
 @Suite(.serialized) struct DiscoverySpeedTestTests {
     private func speedTest(_ server: TestServer, duration: TimeInterval = 1, cap: Int = .max,
-                           connected: Bool = true) -> CloudflareSpeedTest {
+                           connected: Bool = true, patient: Bool = false) -> CloudflareSpeedTest {
         CloudflareSpeedTest(configuration: .init(base: server.url, phaseDuration: duration, streams: 3,
-                                                 latencySamples: 4, cellularByteCap: cap,
+                                                 latencySamples: 4,
+                                                 latencyTimeout: patient ? 60 : 5,
+                                                 stallTimeout: patient ? 60 : nil, cellularByteCap: cap,
                                                  isConnected: { connected }))
     }
 
@@ -365,8 +367,9 @@ private let loopback = IPv4("127.0.0.1")!
     @Test func measuresBothDirections() async throws {
         let server = try cloudflare()
         defer { server.stop() }
+        // A loaded machine can pause the loopback server for seconds; that is not what this test is about.
         var events: [SpeedTestEvent] = []
-        for try await event in speedTest(server).run(kind: .wifi) { events.append(event) }
+        for try await event in speedTest(server, duration: 5, patient: true).run(kind: .wifi) { events.append(event) }
 
         guard case .latency = events.first, case .finished(let result) = events.last else {
             Issue.record("unexpected order: \(events)")

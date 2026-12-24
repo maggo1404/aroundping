@@ -45,7 +45,7 @@ Ablauf: Programmieren (parallel) → unabhängige Prüfung je Paket → Fehler z
 
 Maßgeblich ist der Code; hier steht nur, wo was liegt und was sich nicht von selbst erklärt.
 
-- **Verträge** (`Contracts/`): Modelle und Protokolle, gegen die alle Pakete arbeiten. `Services` bündelt sie; es gibt eine echte
+- **Verträge** (`Contracts/`): Modelle und Protokolle, gegen die alle Pakete arbeiten. `NetworkServices` bündelt sie; es gibt eine echte
   (`Live.swift`) und eine Demo-Fassung.
 - **Offene Ports:** `DeviceObservation.probedPorts` nennt, was geprüft wurde. Nur diese Ports darf eine Beobachtung schließen.
   Ergebnisse des Portscans gehen über `DataStore.recordPorts`, nicht über `save`.
