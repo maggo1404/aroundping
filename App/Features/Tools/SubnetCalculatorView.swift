@@ -30,6 +30,7 @@ struct SubnetCalculatorView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("Subnet Calculator")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

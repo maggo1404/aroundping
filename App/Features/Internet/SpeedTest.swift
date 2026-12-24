@@ -18,6 +18,8 @@ import SwiftUI
     /// A failed or stopped run must not look as if it were still measuring.
     private var shownPhase: Phase { run.isRunning || phase == .done ? phase : .idle }
 
+    var isIdle: Bool { shownPhase == .idle }
+
     var phaseTitle: LocalizedStringResource {
         switch shownPhase {
         case .idle: LocalizedStringResource("Speed Test")

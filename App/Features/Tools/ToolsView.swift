@@ -31,6 +31,7 @@ struct ToolsView: View {
                     }
                 }
             }
+            .labelStyle(AlignedLabelStyle())
             .navigationTitle("Tools")
         }
     }
@@ -44,10 +45,10 @@ struct ToolsView: View {
             Label {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text(title)
-                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                    Text(subtitle).font(.footnote).foregroundStyle(Color.explanatory)
                 }
             } icon: {
-                Image(systemName: symbol)
+                Image(systemName: symbol).foregroundStyle(Theme.accent)
             }
         }
         .accessibilityIdentifier(id)

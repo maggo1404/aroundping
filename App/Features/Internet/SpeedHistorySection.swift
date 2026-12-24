@@ -11,7 +11,7 @@ struct SpeedHistorySection: View {
         Section("History") {
             if history.isEmpty {
                 Text("No results yet. Your speed tests are kept on this iPhone only.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.explanatory)
             }
             if history.count > 1 { chart }
             ForEach(history) { result in row(result) }
@@ -58,11 +58,11 @@ struct SpeedHistorySection: View {
             Text(result.date, format: .dateTime.day().month().year().hour().minute())
             Text("Down \(Format.speed(result.download)), up \(result.uploadText), latency \(Format.latency(result.latency))")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.explanatory)
             Label(connection(result.kind),
                   systemImage: result.kind == .cellular ? "antenna.radiowaves.left.and.right" : "wifi")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.explanatory)
         }
         .accessibilityElement(children: .combine)
     }

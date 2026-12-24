@@ -29,7 +29,7 @@ struct DNSLookupView: View {
                         .frame(minHeight: 44)
                 }
             } footer: {
-                Text("Without a server, the DNS server of your network is asked, usually your router. If no local network is found, 1.1.1.1 from Cloudflare is used. PTR finds the name for an IP address.")
+                Text("Without a server, the DNS server of your network is asked, usually your router. If no local network is found, 1.1.1.1 from Cloudflare is used. PTR finds the name for an IP address.").foregroundStyle(Color.explanatory)
             }
             ErrorSection(error: run.error)
             if run.isRunning {
@@ -57,12 +57,14 @@ struct DNSLookupView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("DNS Lookup")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let answer, !answer.records.isEmpty { ResultActions(text: report(answer)) }
         }
-        .safeAreaInset(edge: .bottom) {
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Look Up", symbol: "magnifyingglass", isRunning: run.isRunning,
                              isDisabled: trimmed(name).isEmpty, identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { start() }

@@ -18,7 +18,7 @@ struct TracerouteView: View {
             Section {
                 HostField(host: $host, onSubmit: start)
             } footer: {
-                Text("Some routers do not answer. A gap does not mean the connection is broken.")
+                Text("Some routers do not answer. A gap does not mean the connection is broken.").foregroundStyle(Color.explanatory)
             }
             ErrorSection(error: run.error)
             if !hops.isEmpty || run.isRunning {
@@ -34,12 +34,14 @@ struct TracerouteView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("Traceroute")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !hops.isEmpty { ResultActions(text: report) }
         }
-        .safeAreaInset(edge: .bottom) {
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty, identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { start() }

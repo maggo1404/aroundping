@@ -62,6 +62,7 @@ struct WakeOnLANView: View {
                     }
                     Text("iOS does not reveal the MAC addresses of other devices. You find it in the device's network settings or in your router. Wake-on-LAN must be turned on at the device.")
                 }
+                .foregroundStyle(Color.explanatory)
             }
             ErrorSection(error: run.error)
             if let result {
@@ -81,9 +82,11 @@ struct WakeOnLANView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("Wake-on-LAN")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Wake", symbol: "power", isRunning: run.isRunning,
                              isDisabled: mac == nil || (device == nil && !isIPUsable), identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { wake() }

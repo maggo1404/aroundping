@@ -55,7 +55,7 @@ struct PortScanView: View {
                     LabeledContent("Number of Ports", value: ports.count.formatted())
                 }
             } footer: {
-                Text("Only scan devices and networks that are yours or that you may test.")
+                Text("Only scan devices and networks that are yours or that you may test.").foregroundStyle(Color.explanatory)
             }
             ErrorSection(error: run.error)
             if let progress {
@@ -89,12 +89,14 @@ struct PortScanView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("Port Scan")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if progress != nil && !run.isRunning { ResultActions(text: report) }
         }
-        .safeAreaInset(edge: .bottom) {
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty || ports == nil, identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { start() }

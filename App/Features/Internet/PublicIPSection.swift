@@ -35,7 +35,7 @@ struct PublicIPSection: View {
         } header: {
             Text("Public Address")
         } footer: {
-            Text("This asks Cloudflare, or ipify if Cloudflare does not answer, which address and provider you use. Nothing is sent until you tap the button.")
+            Text("This asks Cloudflare, or ipify if Cloudflare does not answer, which address and provider you use. Nothing is sent until you tap the button.").foregroundStyle(Color.explanatory)
         }
     }
 

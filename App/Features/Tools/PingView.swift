@@ -38,12 +38,14 @@ struct PingView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .labelStyle(AlignedLabelStyle())
         .navigationTitle("Ping")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !replies.isEmpty { ResultActions(text: report) }
         }
-        .safeAreaInset(edge: .bottom) {
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty, identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { start() }
@@ -92,8 +94,8 @@ struct PingView: View {
         LabeledContent {
             switch reply.outcome {
             case .reply(let latency): Text(verbatim: Format.latency(latency)).monospacedDigit()
-            case .timeout: Label("No reply", systemImage: "clock.badge.xmark")
-            case .unreachable: Label("Unreachable", systemImage: "xmark.octagon")
+            case .timeout: Text("No reply")
+            case .unreachable: Text("Unreachable")
             }
         } label: {
             Text(verbatim: "#\(reply.sequence)  \(reply.address)")

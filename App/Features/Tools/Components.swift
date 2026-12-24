@@ -30,6 +30,37 @@ import UIKit
     }
 }
 
+extension Color {
+    /// The system's secondary grey reaches only about 3.4:1 on grouped backgrounds; this is for text people must read.
+    static var explanatory: Color { .primary.opacity(0.7) }
+}
+
+/// Wrapped text keeps its own column; at accessibility sizes the icon moves above it to give the text the full width.
+struct AlignedLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AlignedLabel(configuration: configuration)
+    }
+
+    private struct AlignedLabel: View {
+        @Environment(\.dynamicTypeSize) var typeSize
+        let configuration: LabelStyleConfiguration
+
+        var body: some View {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    configuration.icon
+                    configuration.title
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
+                    configuration.icon.frame(minWidth: 28)
+                    configuration.title
+                }
+            }
+        }
+    }
+}
+
 struct ErrorRow: View {
     let error: NetworkToolError
 
@@ -40,7 +71,7 @@ struct ErrorRow: View {
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
             }
-            Text(error.advice).foregroundStyle(.secondary)
+            Text(error.advice).foregroundStyle(Color.explanatory)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tool.error")
@@ -64,7 +95,7 @@ struct FieldRow<Field: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            Text(label).font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(label).font(.footnote).foregroundStyle(Color.explanatory).accessibilityHidden(true)
             field.accessibilityLabel(label)
         }
     }
@@ -81,7 +112,7 @@ struct HostField: View {
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                Text(label).font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(label).font(.footnote).foregroundStyle(Color.explanatory).accessibilityHidden(true)
                 TextField(prompt, text: $host)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -142,6 +173,9 @@ struct PrimaryActionBar: View {
             } icon: {
                 Image(systemName: isRunning ? "stop.fill" : symbol)
             }
+            // A second line would let the floating button cover even more of the content.
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.glassProminent)

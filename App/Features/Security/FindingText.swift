@@ -23,7 +23,8 @@ extension SecurityFinding.Severity {
     var tint: Color {
         switch self {
         case .high: Theme.danger
-        case .medium, .low: Theme.warning
+        case .medium: Theme.warning
+        case .low: .blue
         case .info: .secondary
         }
     }

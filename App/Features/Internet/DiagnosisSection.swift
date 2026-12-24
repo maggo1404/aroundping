@@ -150,27 +150,39 @@ struct DiagnosisSection: View {
         } header: {
             Text("Connection Diagnosis")
         } footer: {
-            Text("Checks your router, name lookup and the internet, and contacts Cloudflare, Google, Apple and GitHub.")
+            Text("Checks your router, name lookup and the internet, and contacts Cloudflare, Google, Apple and GitHub.").foregroundStyle(Color.explanatory)
         }
     }
 
     private func row(_ check: ConnectivityCheck) -> some View {
-        LabeledContent {
-            Label {
-                if !check.isReachable {
-                    Text("No answer")
-                } else if let latency = check.latency {
-                    Text(verbatim: Format.latency(latency)).monospacedDigit()
-                } else {
-                    Text("Answers")
-                }
-            } icon: {
-                Image(systemName: check.isReachable ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                    .foregroundStyle(check.isReachable ? Theme.online : Theme.danger)
+        // Not LabeledContent with a Label inside: in a list that makes rows several times too tall.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.Spacing.small) {
+                Text(check.target.title)
+                Spacer()
+                status(check)
             }
-        } label: {
-            Text(check.target.title)
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                Text(check.target.title)
+                status(check)
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func status(_ check: ConnectivityCheck) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Image(systemName: check.isReachable ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                .foregroundStyle(check.isReachable ? Theme.online : Theme.danger)
+                .accessibilityHidden(true)
+            if !check.isReachable {
+                Text("No answer")
+            } else if let latency = check.latency {
+                Text(verbatim: Format.latency(latency)).monospacedDigit()
+            } else {
+                Text("Answers")
+            }
+        }
+        .foregroundStyle(Color.explanatory)
     }
 }

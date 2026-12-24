@@ -28,6 +28,8 @@ struct AroundPingApp: App {
             RootView(options: options)
                 .environment(model)
                 .defaultAppStorage(model.defaults)
+                // UI tests: the simulator ignores XCUIDevice.appearance, so demo runs can force dark.
+                .preferredColorScheme(options.isDemo && ProcessInfo.processInfo.arguments.contains("-dark") ? .dark : nil)
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [model = self.model] in
             await model.backgroundRefresh()

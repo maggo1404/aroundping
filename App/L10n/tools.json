@@ -228,5 +228,6 @@
  "You are on a mobile connection. The test can use up to about 500 MB of your data plan.": "Du bist im Mobilfunknetz. Der Test kann bis zu etwa 500 MB deines Datenvolumens verbrauchen.",
  "The speed test exchanges data with Cloudflare, which sees your public IP address. A fast line can transfer 1–2 GB, so take care on metered connections such as hotspots.": "Der Speedtest tauscht Daten mit Cloudflare aus. Cloudflare sieht dabei deine öffentliche IP-Adresse. Über eine schnelle Leitung können 1–2 GB übertragen werden – achte darauf bei Verbindungen mit Datenlimit, etwa Hotspots.",
  "Names are resolved, but nothing on the internet answers. The line may be down, or a sign-in page or firewall blocks access.": "Namen werden aufgelöst, aber nichts im Internet antwortet. Vielleicht ist die Leitung gestört, oder eine Anmeldeseite oder Firewall blockiert den Zugang.",
- "Not Measured": "Nicht gemessen"
+ "Not Measured": "Nicht gemessen",
+ "Measures download, upload and latency in about 20 seconds.": "Misst Download, Upload und Latenz in etwa 20 Sekunden."
 }

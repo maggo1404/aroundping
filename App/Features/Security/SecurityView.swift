@@ -40,8 +40,10 @@ struct SecurityView: View {
                     introSection
                 }
             }
+            .labelStyle(AlignedLabelStyle())
             .navigationTitle("Security")
-            .safeAreaInset(edge: .bottom) {
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
+            .safeAreaBar(edge: .bottom) {
                 PrimaryActionBar(title: "Check Network", symbol: "checkmark.shield", isRunning: check.run.isRunning,
                                  isDisabled: model.devices.isEmpty || model.isScanning || model.network == nil, identifier: "security.check") {
                     if check.run.isRunning { check.run.stop() } else { check.start(model) }
@@ -77,7 +79,7 @@ struct SecurityView: View {
                 Text("The check looks for risky open services on your devices, inspects your router, and lists devices you have not confirmed yet.")
             }
         } footer: {
-            Text("Only check networks that are yours or that you may test.")
+            Text("Only check networks that are yours or that you may test.").foregroundStyle(Color.explanatory)
         }
     }
 
@@ -185,7 +187,7 @@ struct SecurityView: View {
         } header: {
             Text("Cameras")
         } footer: {
-            Text("This cannot find every camera. Cameras on another network, with their own mobile connection, without any network, or disguised as something else stay invisible.")
+            Text("This cannot find every camera. Cameras on another network, with their own mobile connection, without any network, or disguised as something else stay invisible.").foregroundStyle(Color.explanatory)
         }
     }
 }
@@ -215,7 +217,7 @@ private struct FindingRow: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text(finding.title)
                 if !subject.isEmpty {
-                    Text(verbatim: subject).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: subject).font(.footnote).foregroundStyle(Color.explanatory)
                 }
             }
             .accessibilityIdentifier("security.finding.\(finding.kind.rawValue)")

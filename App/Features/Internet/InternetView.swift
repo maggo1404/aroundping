@@ -25,8 +25,10 @@ struct InternetView: View {
                     Task { await test.delete(ids, from: model.store) }
                 }
             }
+            .labelStyle(AlignedLabelStyle())
             .navigationTitle("Internet")
-            .safeAreaInset(edge: .bottom) {
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
+            .safeAreaBar(edge: .bottom) {
                 PrimaryActionBar(title: "Start Speed Test", symbol: "gauge.with.needle", isRunning: test.run.isRunning,
                                  identifier: "speedTest.start") {
                     if test.run.isRunning { test.stop() } else { Task { await prepare() } }
@@ -57,17 +59,28 @@ struct InternetView: View {
     private var speedSection: some View {
         Section {
             VStack(spacing: Theme.Spacing.small) {
-                Text(test.phaseTitle).font(.headline).foregroundStyle(.secondary)
-                Text(verbatim: test.headline)
-                    .font(.system(size: liveSize, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.3)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .default, value: test.headline)
-                if test.run.isRunning {
-                    ProgressView(value: test.progress)
-                        .accessibilityLabel("Progress of this phase")
+                if test.isIdle {
+                    Image(systemName: "gauge.with.needle")
+                        .font(.largeTitle)
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityHidden(true)
+                    Text(test.phaseTitle).font(.headline)
+                    Text("Measures download, upload and latency in about 20 seconds.")
+                        .foregroundStyle(Color.explanatory)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text(test.phaseTitle).font(.headline).foregroundStyle(Color.explanatory)
+                    Text(verbatim: test.headline)
+                        .font(.system(size: liveSize, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : .default, value: test.headline)
+                    if test.run.isRunning {
+                        ProgressView(value: test.progress)
+                            .accessibilityLabel("Progress of this phase")
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -102,7 +115,7 @@ struct InternetView: View {
                 }
             }
         } footer: {
-            Text("The speed test exchanges data with Cloudflare, which sees your public IP address. A fast line can transfer 1–2 GB, so take care on metered connections such as hotspots.")
+            Text("The speed test exchanges data with Cloudflare, which sees your public IP address. A fast line can transfer 1–2 GB, so take care on metered connections such as hotspots.").foregroundStyle(Color.explanatory)
         }
     }
 

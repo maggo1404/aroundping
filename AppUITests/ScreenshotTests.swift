@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Runs the app on demo data, keeps screenshots and audits accessibility.
@@ -6,7 +7,6 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor func testLightFlowsAndAccessibility() {
         continueAfterFailure = true
-        XCUIDevice.shared.appearance = .light
         let app = launch()
         for (index, tab) in Self.tabs.enumerated() {
             open(tab: index, in: app)
@@ -22,6 +22,7 @@ final class ScreenshotTests: XCTestCase {
         open(tab: 1, in: app)
         reach("speedTest.start", in: app).tap()
         XCTAssertTrue(element("speedTest.download", in: app).waitForExistence(timeout: 60), "Speed test has no result")
+        waitUntilStill(app)
         keep(app, "light-internet-speed-result")
         audit(app, tab: "speed result")
         reach("diagnosis.run", in: app).tap()
@@ -53,9 +54,8 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor func testDarkAppearance() {
         continueAfterFailure = true
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        let app = launch()
+        let app = launch(["-dark"])
+        assertDark(app)
         for (index, tab) in Self.tabs.enumerated() {
             open(tab: index, in: app)
             keep(app, "dark-\(tab)")
@@ -164,6 +164,33 @@ final class ScreenshotTests: XCTestCase {
         Thread.sleep(forTimeInterval: seconds)
     }
 
+    /// Animated numbers must have settled before a screenshot is judged.
+    @MainActor private func waitUntilStill(_ app: XCUIApplication) {
+        var last = app.screenshot().pngRepresentation
+        for _ in 0..<10 {
+            pause(0.5)
+            let next = app.screenshot().pngRepresentation
+            if next == last { return }
+            last = next
+        }
+    }
+
+    /// Averages the whole screen into one pixel: dark appearance is far below mid grey.
+    @MainActor private func assertDark(_ app: XCUIApplication) {
+        guard let image = app.screenshot().image.cgImage else { return XCTFail("No screenshot") }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.interpolationQuality = .high
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let brightness = (Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 3
+        XCTAssertLessThan(brightness, 90, "The app is not in dark appearance")
+        XCTAssertGreaterThan(pixel[3], 0, "The screenshot could not be sampled")
+    }
+
     @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -171,15 +198,36 @@ final class ScreenshotTests: XCTestCase {
         add(attachment)
     }
 
+    /// Section headers of the English audit runs. The system draws them in its own secondary colour.
+    private static let sectionHeaders: Set<String> = [
+        "Online", "Offline", "Connection", "Network", "Connection Diagnosis", "Public Address", "History", "Latency",
+        "Statistics", "Replies", "High Risk", "Medium Risk", "Low Risk", "For Your Information", "Router", "Cameras",
+    ]
+
     @MainActor private func audit(_ app: XCUIApplication, tab: String) {
         let tabBar = app.tabBars.firstMatch.frame
+        // Top edge of whatever floats at the bottom of this screen.
+        var barTop = tabBar.minY
+        var actionBar = CGRect.null
+        for identifier in ["speedTest.start", "security.check", "tool.action"] {
+            let bar = element(identifier, in: app)
+            guard bar.exists else { continue }
+            actionBar = bar.frame
+            barTop = min(barTop, bar.frame.minY)
+        }
         do {
             try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .textClipped, .dynamicType]) { issue in
                 // Contrast reports without an element come from system materials and cannot be located or fixed.
                 guard let element = issue.element else { return issue.auditType == .contrast }
+                let frame = element.frame
                 // The system draws the tab bar; its labels do not grow and use the large content viewer instead.
-                // Content scrolled underneath it is also judged through the glass, so it is skipped too.
-                return element.frame.intersects(tabBar)
+                if tabBar.contains(frame) { return true }
+                // Content that reaches under the floating bars is judged through them. The action button is not.
+                if frame.maxY > barTop && !actionBar.contains(frame) { return true }
+                // The search field and the section headers are drawn by the system.
+                if element.elementType == .searchField { return true }
+                return issue.auditType == .contrast && element.elementType == .staticText
+                    && Self.sectionHeaders.contains(element.label)
             }
         } catch {
             XCTFail("Accessibility audit of \(tab) could not run: \(error)")
