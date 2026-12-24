@@ -43,93 +43,20 @@ Ablauf: Programmieren (parallel) → unabhängige Prüfung je Paket → Fehler z
 
 ## Schnittstellen zwischen den Paketen
 
-### core stellt bereit (alles `public`)
+Maßgeblich ist der Code; hier steht nur, wo was liegt und was sich nicht von selbst erklärt.
 
-```swift
-enum DeviceClassifier { static func identify(_ o: DeviceObservation) -> DeviceIdentity }
-enum VendorDatabase { static func vendor(for mac: MACAddress) -> String? }          // IEEE-Liste als kompakte Ressource, lazy
-enum PortCatalog {
-  static func serviceName(for port: UInt16) -> String?                              // technische Namen wie "SSH"
-  static let quick: [UInt16]                                                        // ~25 Ports für die Geräteerkennung
-  static let common: [UInt16]                                                       // ~200 übliche Ports
-  static func parse(_ text: String) -> [UInt16]?                                    // "22,80,8000-8100"; nil bei Fehler
-}
-struct DNSMessage {                                                                 // auch für mDNS genutzt
-  static func query(id: UInt16, name: String, type: DNSRecordType, unicastResponse: Bool = false) -> [UInt8]?
-  init?(parsing bytes: [UInt8]); var id: UInt16; var isResponse: Bool; var isTruncated: Bool; var responseCode: Int
-  var answers: [DNSRecord]; var additionals: [DNSRecord]
-  static func reverseName(for address: String) -> String?                           // IPv4 und IPv6
-}
-struct PingStatistics: Sendable { init(); mutating func add(_ r: PingReply)
-  var sent, received: Int; var loss: Double /*0...1*/; var minimum, average, maximum, jitter: TimeInterval? }
-enum SecurityAssessor {
-  static func assess(devices: [Device], audit: RouterAudit?) -> [SecurityFinding]   // schwerste zuerst
-  static func isPossibleCamera(_ d: Device) -> Bool }
-enum DeviceExport { static func csv(_ d: [Device]) -> String; static func json(_ d: [Device]) throws -> Data }
-actor DataStore {                                                                   // JSON-Dateien, atomar geschrieben
-  init(directory: URL)                                                              // defekte Datei: beiseitelegen, leer starten
-  func networks() -> [NetworkProfile]
-  func devices(in network: UUID) -> [Device]
-  func events(in network: UUID) -> [NetworkEvent]                                   // neueste zuerst, höchstens 1000 je Netz
-  func speedTests() -> [SpeedTestResult]                                            // neueste zuerst, höchstens 500
-  func openNetwork(_ info: NetworkInfo, at: Date) throws -> NetworkProfile          // erkennt an Subnetz + Gateway wieder
-  func record(_ o: DeviceObservation, in network: UUID, at: Date) throws -> Device  // zusammenführen, Nutzerwerte bleiben
-  func finishScan(in network: UUID, seen: Set<IPv4>, at: Date) throws -> [NetworkEvent]
-  func save(_ device: Device) throws; func deleteDevice(_ id: UUID) throws
-  func renameNetwork(_ id: UUID, to: String?) throws; func deleteNetwork(_ id: UUID) throws
-  func add(_ r: SpeedTestResult) throws; func deleteSpeedTest(_ id: UUID) throws; func eraseAll() throws
-}
-extension NetworkServices { static var demo: NetworkServices }                      // glaubwürdiges Heimnetz, deterministisch, ~3 s Scan
-```
-
-Wiedererkennung eines Geräts: MAC, sonst eindeutiger mDNS-/NetBIOS-/UPnP-Name, sonst IP. Der allererste Scan eines Netzes erzeugt keine
-`newDevice`-Ereignisse und markiert alle Geräte als bekannt; ein einzelner verpasster Scan macht ein Gerät noch nicht offline (erst der zweite).
-
-### net stellt bereit
-
-```swift
-struct SystemNetworkInfo: NetworkInfoProviding; struct ICMPPinger: Pinging; struct ICMPTracer: Tracerouting
-struct TCPPortScanner: PortScanning; struct DNSClient: DNSResolving; struct WakeOnLANSender: WakeOnLANSending   // je public init()
-enum TCPProbe { static func connect(ip: IPv4, port: UInt16, timeout: TimeInterval) async -> TCPProbe.Outcome }  // open(latency), refused(latency), noAnswer
-enum UDPProbe { static func exchange(ip: IPv4, port: UInt16, payload: [UInt8], timeout: TimeInterval) async -> [UInt8]? }
-extension ICMPPinger { func sweep(_ hosts: [IPv4], timeout: TimeInterval) -> AsyncStream<(IPv4, TimeInterval)> } // ein Socket, gedrosselt
-```
-
-### discovery stellt bereit
-
-`LANScanner: NetworkScanning`, `InternetProbe: InternetChecking`, `CloudflareSpeedTest: SpeedTesting`, `UPnPRouterAuditor: RouterAuditing`
-und `extension NetworkServices { public static var live: NetworkServices }`.
-
-### app stellt bereit
-
-```swift
-@Observable final class AppModel {
-  let services: NetworkServices; let store: DataStore
-  private(set) var network: NetworkInfo?; private(set) var profile: NetworkProfile?
-  private(set) var devices: [Device]; private(set) var events: [NetworkEvent]
-  enum ScanState: Equatable { case idle, scanning(Double), failed(NetworkToolError) }
-  private(set) var scanState: ScanState; private(set) var lastScan: Date?
-  func startScan(); func stopScan(); func reload() async; func save(_ d: Device) async; func delete(_ d: Device) async
-  var toolTarget: String?; var selectedTab: AppTab       // Gerät → Werkzeug mit vorausgefülltem Ziel
-}
-enum AppTab: Hashable { case devices, internet, security, tools }
-extension DeviceType { var symbol: String; var title: LocalizedStringResource }
-extension NetworkToolError { var title: LocalizedStringResource; var advice: LocalizedStringResource }
-```
-
-`AppModel` kommt über `@Environment(AppModel.self)`. Startargument `-demo` nutzt Demo-Dienste und einen leeren temporären Speicher;
-`-tab internet|security|tools|devices` wählt den Start-Tab (UI-Tests).
-
-### tools-ui stellt bereit
-
-```swift
-struct InternetView: View { init() }; struct SecurityView: View { init() }; struct ToolsView: View { init() }   // je eigener NavigationStack
-struct PingView: View { init(host: String = "") }; struct TracerouteView: View { init(host: String = "") }
-struct PortScanView: View { init(host: String = "") }; struct WakeOnLANView: View { init(device: Device? = nil) }
-struct DNSLookupView: View { init(name: String = "") }
-```
-
-`app` öffnet die Werkzeug-Ansichten aus den Gerätedetails per Navigation.
+- **Verträge** (`Contracts/`): Modelle und Protokolle, gegen die alle Pakete arbeiten. `Services` bündelt sie; es gibt eine echte
+  (`Live.swift`) und eine Demo-Fassung.
+- **Offene Ports:** `DeviceObservation.probedPorts` nennt, was geprüft wurde. Nur diese Ports darf eine Beobachtung schließen.
+  Ergebnisse des Portscans gehen über `DataStore.recordPorts`, nicht über `save`.
+- **Wiedererkennung:** iOS liefert keine MAC fremder Geräte. `DataStore.record` erkennt Geräte an Adresse, eindeutigem Namen und selbst
+  gemeldeter MAC. Eine von Hand eingetragene MAC kann ein Gerät finden, aber nie ausschließen. UPnP-Namen sind oft Werksnamen und
+  wiegen eine abweichende MAC nicht auf.
+- **Speichern:** `DataStore.save` gibt `false` zurück, wenn es das Gerät nicht mehr gibt; `AppModel.save` meldet das dem Nutzer.
+- **Speedtest:** `SpeedTestResult.upload == nil` heißt „nicht gemessen“, nicht „0“.
+- **Datenschutz:** Private Namen (`.local`, `.fritz.box`, einteilige Namen …) werden nie an öffentliche DNS-Server geschickt.
+- **Startargumente:** `-demo` nutzt Demo-Dienste und einen leeren temporären Speicher, `-tab internet|security|tools|devices` wählt den
+  Start-Tab, `-dark` erzwingt in der Demo das dunkle Erscheinungsbild (UI-Tests).
 
 ## Gestaltungsidee
 
