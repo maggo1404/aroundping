@@ -5,6 +5,7 @@ public actor DataStore {
     private static let eventLimit = 1000
     private static let speedTestLimit = 500
     private static let serviceLimit = 64
+    private static let hardwareLimit = 8
     /// Full scans a Bonjour service may be missing before it is forgotten; browsing is lossy.
     private static let serviceExpiry = 3
     /// Scan results are written at most this often; user edits are written at once.
@@ -21,6 +22,10 @@ public actor DataStore {
     private struct State: Codable {
         var serviceMisses: [UUID: [String: Int]] = [:]
         var missedScans: [UUID: Int] = [:]
+        /// Hardware addresses a device has shown, oldest first: one machine can report different ones per protocol.
+        var hardware: [UUID: [MACAddress]] = [:]
+        /// Networks rebuilt from their devices, whose real prefix is not known until they are opened again.
+        var guessedPrefix: Set<UUID> = []
         /// Events that the next `finishScan` still has to report. Persisted so a cancelled scan loses nothing.
         var pending: [UUID: Set<NetworkEvent.Kind>] = [:]
     }
@@ -39,6 +44,7 @@ public actor DataStore {
         /// The device as it was before this address touched it; nil when the address created it.
         var before: Device?
         var missedBefore: Int?
+        var hardwareBefore: [MACAddress]?
         var pendingBefore: Set<NetworkEvent.Kind>?
         /// A further address of a device that another claim owns; it changed nothing.
         var isAlias = false
@@ -52,6 +58,8 @@ public actor DataStore {
     private var state = State()
     private var claims: [UUID: [IPv4: Claim]] = [:]
     private var lastRecord: [UUID: Date] = [:]
+    /// Normalised names per device; matching compares every device, far too often to derive them anew.
+    private var nameCache: [UUID: (source: [String?], names: Set<String>)] = [:]
     /// Files that exist but cannot be read right now; writing would destroy them.
     private var unreadable: Set<File> = []
 
@@ -76,38 +84,51 @@ public actor DataStore {
         }
         var networks: [NetworkProfile] = load(.networks, [])
         var devices: [Device] = load(.devices, [])
-        var events: [NetworkEvent] = load(.events, [])
+        let events: [NetworkEvent] = load(.events, [])
         var state = load(.state, State())
         speedList = load(.speedTests, [])
-        if corrupt.contains(.networks) {
-            let known = Set(networks.map(\.id))
-            devices.removeAll { !known.contains($0.networkID) }
-            events.removeAll { !known.contains($0.networkID) }
-        }
-        if corrupt.contains(.devices) {
-            // Without the inventory the next scan is a first scan again, not a flood of intruders.
-            for index in networks.indices { networks[index].lastScan = nil }
-            state = State()
-        }
+        let repaired = Self.repair(corrupt, networks: &networks, devices: &devices, state: &state)
         networkList = networks
         deviceList = devices
         eventList = events
         self.state = state
         self.unreadable = unreadable
         // Persist the consequences, so that they survive a restart before the next scan.
-        let repair = JSONEncoder()
+        let encoder = JSONEncoder()
         func save<T: Encodable>(_ value: T, _ file: File) {
-            guard !unreadable.contains(file) else { return }
-            try? repair.encode(value).write(to: directory.appendingPathComponent(file.name), options: .atomic)
+            guard repaired.contains(file), !unreadable.contains(file) else { return }
+            try? encoder.encode(value).write(to: directory.appendingPathComponent(file.name), options: .atomic)
+        }
+        save(networks, .networks)
+        save(state, .state)
+    }
+
+    /// Makes the remaining files consistent after some were set aside. Never drops what the user entered.
+    /// Returns the files that changed.
+    private static func repair(_ corrupt: Set<File>, networks: inout [NetworkProfile], devices: inout [Device],
+                               state: inout State) -> Set<File> {
+        var changed: Set<File> = []
+        if corrupt.contains(.networks) {
+            let known = Set(networks.map(\.id))
+            for (id, members) in Dictionary(grouping: devices, by: \.networkID) where !known.contains(id) {
+                guard let first = members.min(by: { $0.ip < $1.ip }) else { continue }
+                let gateway = members.first { $0.observation.isGateway }?.ip
+                // The real prefix is lost; /24 is what home routers use.
+                networks.append(NetworkProfile(
+                    id: id, subnet: Subnet(containing: gateway ?? first.ip, prefix: 24), gateway: gateway,
+                    firstSeen: members.map(\.firstSeen).min() ?? first.firstSeen,
+                    lastScan: members.map(\.lastSeen).max()))
+                state.guessedPrefix.insert(id)
+                changed.formUnion([.networks, .state])
+            }
         }
         if corrupt.contains(.devices) {
-            save(networks, .networks)
-            save(state, .state)
+            // Without the inventory the next scan is a first scan again, not a flood of intruders.
+            for index in networks.indices { networks[index].lastScan = nil }
+            state = State()
+            changed.formUnion([.networks, .state])
         }
-        if corrupt.contains(.networks) {
-            save(devices, .devices)
-            save(events, .events)
-        }
+        return changed
     }
 
     private enum ReadResult<T> {
@@ -127,20 +148,27 @@ public actor DataStore {
     /// Protected files cannot be read before the first unlock; a background launch may hit that.
     private func retryUnreadable() {
         guard !unreadable.isEmpty else { return }
-        func retry<T: Decodable>(_ file: File, _ target: inout T) {
+        var corrupt: Set<File> = []
+        func retry<T: Decodable>(_ file: File, _ target: inout T, empty: T) {
             guard unreadable.contains(file) else { return }
             switch Self.read(file, in: directory, as: T.self) {
             case .value(let value): target = value
             case .unreadable: return
-            case .missing, .corrupt: break
+            case .missing: break
+            case .corrupt:
+                target = empty
+                corrupt.insert(file)
             }
             unreadable.remove(file)
         }
-        retry(.networks, &networkList)
-        retry(.devices, &deviceList)
-        retry(.events, &eventList)
-        retry(.speedTests, &speedList)
-        retry(.state, &state)
+        retry(.networks, &networkList, empty: [])
+        retry(.devices, &deviceList, empty: [])
+        retry(.events, &eventList, empty: [])
+        retry(.speedTests, &speedList, empty: [])
+        retry(.state, &state, empty: State())
+        let repaired = Self.repair(corrupt, networks: &networkList, devices: &deviceList, state: &state)
+        if repaired.contains(.networks) { try? write(.networks, networkList) }
+        if repaired.contains(.state) { try? write(.state, state) }
     }
 
     // MARK: Reading
@@ -176,9 +204,18 @@ public actor DataStore {
             match = sameSubnet.filter { info.gateway == nil || networkList[$0].gateway == nil }
                 .max { (networkList[$0].lastScan ?? networkList[$0].firstSeen) < (networkList[$1].lastScan ?? networkList[$1].firstSeen) }
         }
+        if match == nil {
+            match = networkList.indices.first { isRebuilt(networkList[$0], the: info) }
+        }
         let profile: NetworkProfile
         if let match {
-            if networkList[match].gateway == nil, info.gateway != nil {
+            let id = networkList[match].id
+            if state.guessedPrefix.remove(id) != nil {
+                networkList[match].subnet = info.subnet
+                networkList[match].gateway = info.gateway ?? networkList[match].gateway
+                try write(.networks, networkList)
+                try write(.state, state)
+            } else if networkList[match].gateway == nil, info.gateway != nil {
                 networkList[match].gateway = info.gateway
                 try write(.networks, networkList)
             }
@@ -192,6 +229,12 @@ public actor DataStore {
         return profile
     }
 
+    private func isRebuilt(_ profile: NetworkProfile, the info: NetworkInfo) -> Bool {
+        guard state.guessedPrefix.contains(profile.id) else { return false }
+        if let known = profile.gateway, let current = info.gateway { return known == current }
+        return deviceList.allSatisfy { $0.networkID != profile.id || info.subnet.contains($0.ip) }
+    }
+
     public func record(_ o: DeviceObservation, in network: UUID, at date: Date) throws -> Device {
         retryUnreadable()
         // The network was deleted while its scan was still running: the scan is obsolete.
@@ -201,7 +244,12 @@ public actor DataStore {
 
         // Each observation of an address replaces the earlier one, so undo that one before applying.
         let removed = rollBack(o.ip, in: network)
-        let device = apply(o, in: network, at: date, reusing: removed)
+        var device = apply(o, in: network, at: date, reusing: removed)
+        // The provisional entry turned out to be a known device; what the user typed there moves along.
+        if let removed, removed.id != device.id, let index = deviceList.firstIndex(where: { $0.id == device.id }) {
+            deviceList[index].adoptUserValues(from: removed)
+            device = deviceList[index]
+        }
         try writeDevicesSoon()
         return device
     }
@@ -284,6 +332,7 @@ public actor DataStore {
             removed = deviceList.remove(at: index)
         }
         state.missedScans[claim.deviceID] = claim.missedBefore
+        state.hardware[claim.deviceID] = claim.hardwareBefore
         state.pending[claim.deviceID] = claim.pendingBefore
         return removed
     }
@@ -328,6 +377,7 @@ public actor DataStore {
             device.identity = DeviceClassifier.identify(device.observation)
         }
         deviceList.append(device)
+        remember(o.mac, for: device.id)
         if !isFirst, !o.isSelf { state.pending[device.id] = [.newDevice] }
         let proof: Proof = o.isSelf ? .ownPhone : o.mac != nil ? .hardware : uniqueNames(o).isEmpty ? .address : .name
         claims[network, default: [:]][o.ip] = Claim(observation: o, deviceID: device.id, proof: proof)
@@ -341,8 +391,11 @@ public actor DataStore {
         let before = deviceList[index]
         claims[network, default: [:]][o.ip] = Claim(
             observation: o, deviceID: id, proof: proof, before: before, missedBefore: state.missedScans[id],
-            pendingBefore: state.pending[id])
+            hardwareBefore: state.hardware[id], pendingBefore: state.pending[id])
         var device = before
+        // Also the earlier one, which the merge below replaces.
+        remember(before.observation.mac, for: id)
+        remember(o.mac, for: id)
         if device.ip != o.ip { state.pending[id, default: []].insert(.addressChanged) }
         if !device.isOnline { state.pending[id, default: []].insert(.cameOnline) }
         device.observation = merged(before.observation, o)
@@ -354,6 +407,14 @@ public actor DataStore {
         return device
     }
 
+    private func remember(_ mac: MACAddress?, for id: UUID) {
+        guard let mac else { return }
+        var known = state.hardware[id] ?? []
+        known.removeAll { $0 == mac }
+        known.append(mac)
+        state.hardware[id] = Array(known.suffix(Self.hardwareLimit))
+    }
+
     /// A presence check carries little evidence and must not erase what an earlier full scan learned.
     private func merged(_ old: DeviceObservation, _ new: DeviceObservation) -> DeviceObservation {
         var result = new
@@ -363,13 +424,33 @@ public actor DataStore {
         result.netbiosName = new.netbiosName ?? old.netbiosName
         result.mac = new.mac ?? old.mac
         let present = Set(new.services.map(Self.key))
-        let remembered = old.services.filter { !present.contains(Self.key($0)) }
-        result.services = Array((new.services + remembered).prefix(Self.serviceLimit))
+        let remembered = old.services.filter { service in
+            !present.contains(Self.key(service)) && !new.services.contains { Self.renamed(service, to: $0) }
+        }
+        // Current services come first, so that they name the device.
+        let sorted = { (services: [DiscoveredService]) in services.sorted { Self.key($0) < Self.key($1) } }
+        result.services = Array((sorted(new.services) + sorted(remembered)).prefix(Self.serviceLimit))
         result.openPorts = Self.mergedPorts(old.openPorts, probed: new.probedPorts, open: new.openPorts)
-        result.upnp = new.upnp ?? old.upnp
+        // A media server running on the device must not replace what the device says about itself.
+        let addOnOnly = Self.isAddOn(new.upnp) && old.upnp != nil && !Self.isAddOn(old.upnp)
+        result.upnp = addOnOnly ? old.upnp : new.upnp ?? old.upnp
         result.httpServer = new.httpServer ?? old.httpServer
         result.httpTitle = new.httpTitle ?? old.httpTitle
         return result
+    }
+
+    /// The same service announced under a new name, recognised by what identifies the hardware.
+    private static func renamed(_ old: DiscoveredService, to new: DiscoveredService) -> Bool {
+        guard old.type == new.type, old.name != new.name else { return false }
+        return ["deviceid", "model", "md", "am"].contains { key in
+            old.txt[key].map { $0 == new.txt[key] } ?? false
+        }
+    }
+
+    private static func isAddOn(_ upnp: UPnPDescription?) -> Bool {
+        let text = [upnp?.friendlyName, upnp?.manufacturer, upnp?.modelName].compactMap { $0 }
+            .joined(separator: " ").lowercased()
+        return ["plex", "minidlna", "justin maggard", "kodi", "windows media"].contains { text.contains($0) }
     }
 
     /// Only a probed port can be declared closed.
@@ -389,23 +470,28 @@ public actor DataStore {
             indices.max { (deviceList[$0].lastSeen, deviceList[$0].ip == o.ip ? 1 : 0) < (deviceList[$1].lastSeen, deviceList[$1].ip == o.ip ? 1 : 0) }
         }
         if o.isSelf { return latest(candidates).map { ($0, .ownPhone) } }
+        /// What the device itself has reported; a typed address may well be wrong or another interface.
+        func observed(_ index: Int) -> [MACAddress] {
+            let device = deviceList[index]
+            return (state.hardware[device.id] ?? []) + [device.observation.mac].compactMap { $0 }
+        }
         if let mac = o.mac {
-            let same = candidates.filter { deviceList[$0].observation.mac == mac || deviceList[$0].customMAC == mac }
+            let same = candidates.filter { observed($0).contains(mac) || deviceList[$0].customMAC == mac }
             if let index = same.first(where: { deviceList[$0].ip == o.ip }) ?? latest(same) { return (index, .hardware) }
         }
-        // Different hardware addresses rule a candidate out, whatever else agrees.
-        let possible = candidates.filter { index in
-            guard let new = o.mac, let old = deviceList[index].observation.mac else { return true }
-            return new == old
-        }
-        let here = possible.filter { deviceList[$0].ip == o.ip }
         let names = uniqueNames(o)
-        if let index = latest(here.filter { !names.isDisjoint(with: uniqueNames(deviceList[$0].observation)) }) {
-            return (index, .name)
-        }
+        // Address and host name together outweigh a differing hardware address: protocols disagree about it.
+        // UPnP names are model names ("Samsung TV"), too weak for that.
+        let hostNames = names.filter { !$0.hasPrefix("upnp:") }
+        let sameSpot = candidates.filter { deviceList[$0].ip == o.ip && !hostNames.isDisjoint(with: cachedNames($0)) }
+        if let index = latest(sameSpot) { return (index, .name) }
+        // Otherwise a different hardware address rules a candidate out, whatever else agrees.
+        let possible = candidates.filter { o.mac == nil || observed($0).isEmpty }
+        let here = possible.filter { deviceList[$0].ip == o.ip }
+        if let index = latest(here.filter { !names.isDisjoint(with: cachedNames($0)) }) { return (index, .name) }
         for name in names.sorted() {
             // A name shared by several devices identifies none of them.
-            let same = all.filter { uniqueNames(deviceList[$0].observation).contains(name) }
+            let same = all.filter { cachedNames($0).contains(name) }
             if same.count == 1, possible.contains(same[0]) { return (same[0], .name) }
         }
         return latest(here.filter { !contradicts(deviceList[$0].observation, o) }).map { ($0, .address) }
@@ -418,7 +504,25 @@ public actor DataStore {
 
     /// Without the number mDNS appends to settle a name conflict ("-2", " (2)").
     private static func baseName(_ name: String) -> String {
-        name.replacing(/(-\d+| \(\d+\))$/, with: "")
+        // At most two digits: longer numbers are serial numbers that do identify.
+        var text = Substring(name)
+        let bracketed = text.hasSuffix(")")
+        if bracketed { text = text.dropLast() }
+        let digits = text.reversed().prefix { $0.isASCII && $0.isNumber }.count
+        guard (1...2).contains(digits) else { return name }
+        text = text.dropLast(digits)
+        let opening = bracketed ? " (" : "-"
+        return text.hasSuffix(opening) ? String(text.dropLast(opening.count)) : name
+    }
+
+    private func cachedNames(_ index: Int) -> Set<String> {
+        let device = deviceList[index]
+        let o = device.observation
+        let source = [o.mdnsName, o.netbiosName, o.upnp?.friendlyName]
+        if let cached = nameCache[device.id], cached.source == source { return cached.names }
+        let names = uniqueNames(o)
+        nameCache[device.id] = (source, names)
+        return names
     }
 
     private func hostNames(_ o: DeviceObservation) -> [String?] {
@@ -444,7 +548,17 @@ public actor DataStore {
             // "Sonos" and "Sonos, Inc." are the same maker.
             return !a.hasPrefix(b) && !b.hasPrefix(a)
         }
-        if differ(old.upnp?.manufacturer, new.upnp?.manufacturer) || differ(old.upnp?.modelName, new.upnp?.modelName) {
+        func same(_ a: String?, _ b: String?) -> Bool {
+            guard let a, let b else { return false }
+            return a.lowercased() == b.lowercased()
+        }
+        // One host can run several UPnP servers, so their descriptions only count when nothing else agrees.
+        let agrees = old.isGateway && new.isGateway
+            || Self.isAddOn(old.upnp) || Self.isAddOn(new.upnp)
+            || same(old.reverseDNSName, new.reverseDNSName) || same(old.mdnsName, new.mdnsName)
+            || same(old.netbiosName, new.netbiosName) || same(old.upnp?.friendlyName, new.upnp?.friendlyName)
+        if !agrees, differ(old.upnp?.manufacturer, new.upnp?.manufacturer)
+            || differ(old.upnp?.modelName, new.upnp?.modelName) {
             return true
         }
         if let a = DeviceClassifier.appleKind(old), let b = DeviceClassifier.appleKind(new), a != b { return true }
@@ -514,6 +628,7 @@ public actor DataStore {
         eventList.removeAll { $0.networkID == id }
         claims[id] = nil
         lastRecord[id] = nil
+        state.guessedPrefix.remove(id)
         try write(.networks, networkList)
         try writeDevices()
         try write(.events, eventList)
@@ -545,6 +660,7 @@ public actor DataStore {
         state = State()
         claims = [:]
         lastRecord = [:]
+        nameCache = [:]
         unreadable = []
         hasUnwrittenScan = false
         delayedWrite?.cancel()
@@ -563,6 +679,8 @@ public actor DataStore {
         state.missedScans[id] = nil
         state.pending[id] = nil
         state.serviceMisses[id] = nil
+        state.hardware[id] = nil
+        nameCache[id] = nil
     }
 
     /// Keeps the newest events of each network; `events` is ordered newest first.
@@ -608,6 +726,17 @@ public actor DataStore {
 }
 
 private extension Device {
+    /// Takes over only what this device does not have yet.
+    mutating func adoptUserValues(from other: Device) {
+        customName = customName ?? other.customName
+        customType = customType ?? other.customType
+        customMAC = customMAC ?? other.customMAC
+        if notes.isEmpty { notes = other.notes }
+        isKnown = isKnown || other.isKnown
+        isFavorite = isFavorite || other.isFavorite
+        notifiesOnPresence = notifiesOnPresence || other.notifiesOnPresence
+    }
+
     mutating func takeUserValues(from other: Device) {
         customName = other.customName
         customType = other.customType

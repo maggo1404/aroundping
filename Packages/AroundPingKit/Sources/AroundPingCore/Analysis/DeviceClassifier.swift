@@ -238,33 +238,44 @@ public enum DeviceClassifier {
         let names = evidence.hosts + [evidence.observation.upnp?.friendlyName?.lowercased()].compactMap { $0 }
         for name in names {
             let parts = words(in: name)
-            /// Fragments must start a word; `whole` ones must also end it (digits may follow).
-            func starts(_ fragment: String, whole: Bool) -> Bool {
-                name.ranges(of: fragment).contains { range in
-                    let before = range.lowerBound == name.startIndex ? nil : name[name.index(before: range.lowerBound)]
-                    let after = range.upperBound == name.endIndex ? nil : name[range.upperBound]
-                    return !(before.map { $0.isLetter || $0.isNumber } ?? false) && !(whole && after?.isLetter == true)
+            let bytes = Array(name.utf8)
+            func isLetter(_ index: Int) -> Bool {
+                bytes.indices.contains(index) && (bytes[index] >= 128 || (97...122).contains(bytes[index] | 0x20))
+            }
+            func isDigit(_ index: Int) -> Bool { bytes.indices.contains(index) && (48...57).contains(bytes[index]) }
+            /// Whether `fragment` occurs with the required word boundaries (digits may follow a word).
+            func occurs(_ fragment: String, atStart: Bool, atEnd: Bool) -> Bool {
+                let needle = Array(fragment.utf8)
+                guard needle.count <= bytes.count else { return false }
+                return (0...(bytes.count - needle.count)).contains { offset in
+                    bytes[offset] == needle[0] && bytes[offset..<(offset + needle.count)].elementsEqual(needle)
+                        && !(atStart && (isLetter(offset - 1) || isDigit(offset - 1)))
+                        && !(atEnd && isLetter(offset + needle.count))
                 }
             }
-            func contains(_ fragments: String...) -> Bool { fragments.contains { starts($0, whole: false) } }
-            func exact(_ fragments: String...) -> Bool { fragments.contains { starts($0, whole: true) } }
+            func contains(_ fragments: String...) -> Bool { fragments.contains { occurs($0, atStart: true, atEnd: false) } }
+            func exact(_ fragments: String...) -> Bool { fragments.contains { occurs($0, atStart: true, atEnd: true) } }
+            /// Also inside German compounds and run-together names such as "Gartenkamera".
+            func anywhere(_ fragments: String...) -> Bool { fragments.contains { occurs($0, atStart: false, atEnd: false) } }
+            /// "AnnasiPad" counts, "Ipadress" does not.
+            func ending(_ fragments: String...) -> Bool { fragments.contains { occurs($0, atStart: false, atEnd: true) } }
             func word(_ candidates: String...) -> Bool { candidates.contains { parts.contains($0) } }
             if contains("galaxy-watch", "galaxywatch") { return .watch }
             if contains("galaxy-book", "galaxybook") { return .laptop }
-            if exact("iphone") || contains("android-phone", "pixel-", "oneplus") || word("pixel") { return .phone }
-            if exact("ipad") || contains("galaxy-tab") { return .tablet }
+            if ending("iphone") || contains("android-phone", "pixel-", "oneplus") || word("pixel") { return .phone }
+            if ending("ipad") || contains("galaxy-tab") { return .tablet }
             if contains("galaxy") { return .phone }
-            if contains("macbook", "thinkpad") || word("laptop", "notebook") { return .laptop }
+            if anywhere("macbook") || contains("thinkpad") || word("laptop", "notebook") { return .laptop }
             if exact("imac") || contains("mac-mini", "macmini") || word("desktop", "pc") { return .computer }
             if contains("apple-tv", "appletv", "chromecast", "firetv", "fire-tv") || word("roku") { return .streamingBox }
             if contains("homepod", "sonos") || word("echo") { return .speaker }
             if contains("playstation", "xbox", "nintendo") || word("ps4", "ps5") { return .gameConsole }
             if contains("diskstation", "synology", "qnap") || word("nas") { return .nas }
             if contains("repeater", "fritz.repeater") { return .accessPoint }
-            if contains("printer", "drucker", "laserjet", "officejet")
+            if anywhere("printer", "drucker") || contains("laserjet", "officejet")
                 || (name.hasPrefix("brn") || name.hasPrefix("brw")) && name.count >= 15 { return .printer }
             if contains("doorbell") { return .doorbell }
-            if contains("camera", "kamera", "ipcam") || word("cam") { return .camera }
+            if anywhere("camera", "kamera") || contains("ipcam") || word("cam") { return .camera }
             if contains("shelly") { return shellyType(name) }
             if word("plug") { return .plug }
             if contains("tasmota", "esp32", "esp8266", "espressif") || name.hasPrefix("esp-") || name.hasPrefix("esp_") {
@@ -329,7 +340,7 @@ public enum DeviceClassifier {
             (evidence.services[type] ?? []).map { service -> String in
                 // RAOP instances read "AABBCCDDEEFF@Living Room".
                 type == "_raop" ? String(service.name.split(separator: "@").last ?? "") : service.name
-            }.sorted().map { clean($0, unescaping: true) }
+            }.map { clean($0, unescaping: true) }
         }
         let upnp = clean(o.upnp?.friendlyName)
         var candidates: [String?] = [clean(evidence.txt("_googlecast", "fn"))]
@@ -358,6 +369,18 @@ public enum DeviceClassifier {
             return nil
         }
         return name
+    }
+
+    /// Removes "(192.168.1.9)" or "[192.168.1.9]". Plain string work: this runs for every name.
+    private static func withoutBracketedAddress(_ text: String) -> String {
+        for (open, close) in [("(", ")"), ("[", "]")] as [(Character, Character)] {
+            guard let start = text.lastIndex(of: open), let end = text[start...].firstIndex(of: close),
+                  IPv4(String(text[text.index(after: start)..<end])) != nil else { continue }
+            var head = text[..<start]
+            if head.hasSuffix(" ") { head = head.dropLast() }
+            return String(head) + text[text.index(after: end)...]
+        }
+        return text
     }
 
     /// Drops control characters and limits the length. DNS escapes are resolved only for names that
@@ -390,7 +413,7 @@ public enum DeviceClassifier {
             text = String(text[dash.upperBound...])
         }
         if let id = text.range(of: " - RINCON_") { text = String(text[..<id.lowerBound]) }
-        text = text.replacing(#/ ?[\(\[](\d{1,3}\.){3}\d{1,3}[\)\]]/#, with: "")
+        text = withoutBracketedAddress(text)
         text = text.trimmingCharacters(in: .whitespaces)
         while text.hasSuffix(".") { text.removeLast() }
         return text.isEmpty ? nil : String(text.prefix(80))

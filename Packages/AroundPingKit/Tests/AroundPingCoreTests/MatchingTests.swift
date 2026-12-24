@@ -187,12 +187,10 @@ private struct Run {
         let events = try await store.finishScan(in: network, seen: Set((2...4).map { at($0).ip }), at: run.time)
         #expect(events.isEmpty)
         let devices = await store.devices(in: network)
-        #expect(devices.count == 3 && devices.allSatisfy { $0.isKnown })
-        if file == "networks.json" {
-            let oldDevices = await store.devices(in: run.network)
-            let oldEvents = await store.events(in: run.network)
-            #expect(oldDevices.isEmpty && oldEvents.isEmpty)
-        }
+        #expect(devices.count == 3)
+        // A lost inventory starts over. A lost network list is rebuilt around the devices, which keep their state.
+        #expect(devices.filter { !$0.isKnown }.map(\.ip) == (file == "networks.json" ? [at(4).ip] : []))
+        #expect(network == run.network)
     }
 
     @Test func unreadableFilesAreRetriedAndNeverOverwritten() async throws {
@@ -210,6 +208,142 @@ private struct Run {
         try FileManager.default.removeItem(at: url)
         try content.write(to: url)
         #expect(await store.devices(in: network).map(\.ip) == [at(2).ip])
+    }
+
+    @Test func corruptNetworkListKeepsUserData() async throws {
+        let directory = temporaryDirectory()
+        var run = try await Run(directory)
+        try await run.scan([at(2)])
+        try await run.tag(2, "Mine")
+        try Data("x".utf8).write(to: directory.appendingPathComponent("networks.json"))
+        let store = DataStore(directory: directory)
+        #expect(await store.devices(in: run.network).map(\.customName) == ["Mine"])
+        #expect(await store.networks().map(\.id) == [run.network])
+    }
+
+    @Test func oneMachineWithTwoHardwareAddresses() async throws {
+        var run = try await Run()
+        let first = "3C:22:FB:00:00:01"
+        let second = "F0:18:98:00:00:02"
+        try await run.scan([at(2, mac: first, name: "Studio-Mac.local")])
+        try await run.tag(2, "Mac")
+        #expect(try await run.scan([at(2), at(2, mac: second, name: "Studio-Mac.local")]).isEmpty)
+        // Both are remembered, so either one finds it after a move.
+        try await run.scan([at(7, mac: first)])
+        try await run.scan([at(8, mac: second)])
+        #expect(await run.tags() == [8: "Mac"])
+    }
+
+    @Test(arguments: [true, false])
+    func severalUPnPServersOnOneHost(gateway: Bool) async throws {
+        var run = try await Run()
+        func upnp(_ name: String, _ maker: String) -> DeviceObservation {
+            at(1) { $0.upnp = UPnPDescription(friendlyName: name, manufacturer: maker); $0.isGateway = gateway }
+        }
+        try await run.scan([upnp("Box", "OpenWrt")])
+        let other = gateway ? upnp("Other", "Somebody") : upnp("Box: minidlna", "Justin Maggard")
+        try await run.scan([at(1) { $0.isGateway = gateway }, other])
+        #expect(await run.store.devices(in: run.network).count == 1)
+    }
+
+    @Test func renamedServicesReplaceTheOldName() async throws {
+        var run = try await Run()
+        func named(_ name: String) -> DeviceObservation {
+            at(2) { $0.services = [DiscoveredService(type: "_airplay._tcp", name: name, txt: ["model": "AppleTV14,1"])] }
+        }
+        try await run.scan([named("Flur")])
+        try await run.scan([named("Wohnzimmer")])
+        #expect(await run.store.devices(in: run.network).first?.identity.name == "Wohnzimmer")
+    }
+
+    @Test func editsOfAProvisionalEntryReachTheKnownDevice() async throws {
+        var run = try await Run()
+        try await run.scan([at(2, name: "alpha.local")])
+        var provisional = try await run.store.record(at(9), in: run.network, at: run.time)
+        provisional.customName = "typed"
+        try await run.store.save(provisional)
+        let known = try await run.store.record(at(9, name: "alpha.local"), in: run.network, at: run.time)
+        #expect(known.customName == "typed")
+    }
+
+    @Test func typedHardwareAddressNeverRulesADeviceOut() async throws {
+        var run = try await Run()
+        try await run.scan([at(2, name: "pc-anna.local"), at(4)])
+        for (host, name, mac) in [(UInt8(2), "PC", "AA:BB:CC:00:00:09"), (4, "Nameless", "A8:BB:CC:00:00:08")] {
+            var device = try #require(await run.store.devices(in: run.network).first { $0.ip.octets[3] == host })
+            device.customName = name
+            device.customMAC = MACAddress(mac)
+            try await run.store.save(device)
+        }
+        let events = try await run.scan([at(8, mac: macB, name: "pc-anna.local"), at(4, mac: macA)])
+        #expect(await run.tags() == [8: "PC", 4: "Nameless"])
+        #expect(events.map(\.kind) == [.addressChanged])
+    }
+
+    @Test func sharedModelNameDoesNotOutweighTheHardwareAddress() async throws {
+        var run = try await Run()
+        func tv(_ host: Int, _ mac: String) -> DeviceObservation {
+            at(host, mac: mac) { $0.upnp = UPnPDescription(friendlyName: "Samsung TV", manufacturer: "Samsung") }
+        }
+        try await run.scan([tv(2, macA), at(3)])
+        try await run.tag(2, "TV1")
+        try await run.scan([at(2), tv(2, macB), at(3)])
+        for _ in 0..<2 {
+            try await run.scan([at(2), at(5), at(3), tv(2, macB), tv(5, macA)])
+            #expect(await run.tags() == [2: "-", 3: "-", 5: "TV1"])
+        }
+    }
+
+    @Test(arguments: [24, 23, 22, 16, 25], [true, false])
+    func rebuiltNetworkIsRecognisedWithAnyPrefix(prefix: Int, hasGateway: Bool) async throws {
+        let directory = temporaryDirectory()
+        var info = home
+        info.subnet = Subnet(containing: home.localIP, prefix: prefix)
+        var store = DataStore(directory: directory)
+        let original = try await store.openNetwork(info, at: .now).id
+        for observation in [at(1) { $0.isGateway = hasGateway }, at(2)] {
+            _ = try await store.record(observation, in: original, at: .now)
+        }
+        _ = try await store.finishScan(in: original, seen: [at(1).ip, at(2).ip], at: .now)
+        try Data("x".utf8).write(to: directory.appendingPathComponent("networks.json"))
+        // The mark has to survive a restart before the network is opened.
+        _ = DataStore(directory: directory)
+        store = DataStore(directory: directory)
+        let profile = try await store.openNetwork(info, at: .now)
+        #expect(profile.id == original && profile.subnet == info.subnet)
+        #expect(await store.networks().count == 1)
+        #expect(await store.devices(in: original).count == 2)
+    }
+
+    @Test func forgetsTheOldestHardwareAddressFirst() async throws {
+        var run = try await Run()
+        func mac(_ index: Int) -> String { "3C:22:FB:00:01:0" + String(index, radix: 16) }
+        for index in 0...12 { try await run.scan([at(2, mac: mac(index), name: "studio.local")]) }
+        try await run.tag(2, "M")
+        let reopened = run.store
+        try await run.scan([at(9, mac: mac(11))])
+        #expect(await run.tags() == [9: "M"])
+        // Long gone from the list: a different machine as far as anyone can tell.
+        try await run.scan([at(10, mac: mac(1))])
+        #expect(await reopened.devices(in: run.network).count == 2)
+    }
+
+    @Test func recordingStaysFast() async throws {
+        let run = try await Run()
+        let clock = ContinuousClock()
+        let elapsed = try await clock.measure {
+            for round in 0..<6 {
+                for host in 2..<62 {
+                    let observation = round == 0 ? at(host) : at(host, name: "device-name\(host)x.local") {
+                        $0.netbiosName = "NB\(host)X"
+                        $0.upnp = UPnPDescription(friendlyName: "Friendly \(host) thing", manufacturer: "M")
+                    }
+                    _ = try await run.store.record(observation, in: run.network, at: run.time)
+                }
+            }
+        }
+        // Far above the normal time even in a debug build on a busy machine; catches quadratic regressions.
+        #expect(elapsed < .seconds(10))
     }
 
     @Test func keepsTheNewestThousandEvents() async throws {

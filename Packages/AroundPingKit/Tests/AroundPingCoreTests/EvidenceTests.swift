@@ -66,6 +66,14 @@ private func renderer(_ maker: String, _ model: String) -> UPnPDescription {
         }
     }
 
+    @Test(arguments: [
+        ("Gartenkamera", DeviceType.camera), ("Farbdrucker", .printer), ("AnnasMacBook", .laptop),
+        ("AnnasiPhone", .phone), ("AnnasiPad", .tablet), ("Ipadress-server", .generic), ("Reolink-Doorbell", .doorbell),
+    ])
+    func compoundHostNames(name: String, type: DeviceType) {
+        #expect(identify { $0.mdnsName = name }.type == type)
+    }
+
     @Test func limitsAndFormats() {
         let repeated = PortCatalog.parse(Array(repeating: "1-65535", count: 2000).joined(separator: ","))
         #expect(repeated?.count == 65535)
