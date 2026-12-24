@@ -50,18 +50,18 @@ struct DeviceDetailView: View {
             actions(device)
             services(device)
             ports(device)
-            Section("Seen") {
-                LabeledContent("First Seen") {
-                    Text(verbatim: device.firstSeen.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Color.explanatory)
-                }
-                LabeledContent("Last Seen") {
-                    Text(verbatim: device.lastSeen.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(Color.explanatory)
-                }
+            Section {
+                LabeledContent("First Seen", explained: device.firstSeen.formatted(date: .abbreviated, time: .shortened))
+                LabeledContent("Last Seen", explained: device.lastSeen.formatted(date: .abbreviated, time: .shortened))
+            } header: {
+                Text("Seen").readableHeader()
             }
             presence(device)
             if !device.notes.isEmpty {
-                Section("Notes") {
+                Section {
                     Text(verbatim: device.notes).textSelection(.enabled)
+                } header: {
+                    Text("Notes").readableHeader()
                 }
             }
             history
@@ -108,10 +108,10 @@ struct DeviceDetailView: View {
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
             if let vendor = device.identity.vendor, !vendor.isEmpty {
-                LabeledContent("Vendor") { Text(verbatim: vendor).foregroundStyle(Color.explanatory) }
+                LabeledContent("Vendor", explained: vendor)
             }
             if let name = device.identity.model, !name.isEmpty {
-                LabeledContent("Model") { Text(verbatim: name).foregroundStyle(Color.explanatory) }
+                LabeledContent("Model", explained: name)
             }
             if model.isNew(device) {
                 Button("Mark as Known", systemImage: "checkmark.circle") {
@@ -139,10 +139,10 @@ struct DeviceDetailView: View {
                 CopyRow(title: "NetBIOS Name", value: name)
             }
             if let latency = device.observation.latency {
-                LabeledContent("Response Time") { Text(verbatim: Format.latency(latency)).foregroundStyle(Color.explanatory) }
+                LabeledContent("Response Time", explained: Format.latency(latency))
             }
         } header: {
-            Text("Addresses")
+            Text("Addresses").readableHeader()
         } footer: {
             if device.mac == nil {
                 Text("iOS hides MAC addresses. You can enter it with Edit, for example from your router.")
@@ -152,7 +152,7 @@ struct DeviceDetailView: View {
     }
 
     private func actions(_ device: Device) -> some View {
-        Section("Actions") {
+        Section {
             NavigationLink {
                 PingView(host: device.ip.description)
             } label: {
@@ -176,6 +176,8 @@ struct DeviceDetailView: View {
             if let url = webURL(device) {
                 Button("Open Web Page", systemImage: "safari") { openURL(url) }
             }
+        } header: {
+            Text("Actions").readableHeader()
         }
     }
 
@@ -190,7 +192,7 @@ struct DeviceDetailView: View {
     private func services(_ device: Device) -> some View {
         let services = device.observation.services.sorted { ($0.type, $0.name) < ($1.type, $1.name) }
         if !services.isEmpty {
-            Section("Services") {
+            Section {
                 ForEach(services, id: \.self) { service in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: service.name)
@@ -200,6 +202,8 @@ struct DeviceDetailView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+            } header: {
+                Text("Services").readableHeader()
             }
         }
     }
@@ -208,7 +212,7 @@ struct DeviceDetailView: View {
     private func ports(_ device: Device) -> some View {
         let ports = device.observation.openPorts.sorted()
         if !ports.isEmpty {
-            Section("Open Ports") {
+            Section {
                 ForEach(ports, id: \.self) { port in
                     LabeledContent {
                         Text(verbatim: PortCatalog.serviceName(for: port) ?? "–").foregroundStyle(Color.explanatory)
@@ -216,6 +220,8 @@ struct DeviceDetailView: View {
                         Text(verbatim: String(port)).monospacedDigit()
                     }
                 }
+            } header: {
+                Text("Open Ports").readableHeader()
             }
         }
     }
@@ -243,10 +249,12 @@ struct DeviceDetailView: View {
     private var history: some View {
         let own = model.events.filter { $0.deviceID == deviceID }.prefix(20)
         if !own.isEmpty {
-            Section("History") {
+            Section {
                 ForEach(Array(own)) { event in
                     EventRow(event: event, showsDate: true)
                 }
+            } header: {
+                Text("History").readableHeader()
             }
         }
     }

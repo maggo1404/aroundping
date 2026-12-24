@@ -66,7 +66,7 @@ struct WakeOnLANView: View {
             }
             ErrorSection(error: run.error)
             if let result {
-                Section("Result") {
+                Section {
                     switch result {
                     case .broadcast:
                         Label("Wake signal sent to the whole network. Whether the device wakes up depends on its settings.",
@@ -78,6 +78,8 @@ struct WakeOnLANView: View {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                         }
                     }
+                } header: {
+                    Text("Result").readableHeader()
                 }
             }
         }
@@ -85,7 +87,6 @@ struct WakeOnLANView: View {
         .labelStyle(AlignedLabelStyle())
         .navigationTitle("Wake-on-LAN")
         .navigationBarTitleDisplayMode(.inline)
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Wake", symbol: "power", isRunning: run.isRunning,
                              isDisabled: mac == nil || (device == nil && !isIPUsable), identifier: "tool.action") {

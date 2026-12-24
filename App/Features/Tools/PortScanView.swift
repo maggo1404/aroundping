@@ -52,14 +52,14 @@ struct PortScanView: View {
                             .font(.footnote)
                     }
                 } else if let ports {
-                    LabeledContent("Number of Ports", value: ports.count.formatted())
+                    LabeledContent("Number of Ports", explained: ports.count.formatted())
                 }
             } footer: {
                 Text("Only scan devices and networks that are yours or that you may test.").foregroundStyle(Color.explanatory)
             }
             ErrorSection(error: run.error)
             if let progress {
-                Section("Open Ports") {
+                Section {
                     if run.isRunning {
                         ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1))) {
                             Text("\(progress.completed) of \(progress.total) ports checked")
@@ -67,7 +67,7 @@ struct PortScanView: View {
                     }
                     ForEach(openPorts, id: \.self) { port in
                         LabeledContent {
-                            Text(verbatim: PortCatalog.serviceName(for: port) ?? "–")
+                            Text(verbatim: PortCatalog.serviceName(for: port) ?? "–").foregroundStyle(Color.explanatory)
                         } label: {
                             Text(verbatim: String(port)).monospacedDigit()
                         }
@@ -83,6 +83,8 @@ struct PortScanView: View {
                             Text("Stopped before the scan was complete.")
                         }
                     }
+                } header: {
+                    Text("Open Ports").readableHeader()
                 }
             } else if run.isRunning {
                 Section { ProgressView("Starting scan") }
@@ -95,7 +97,6 @@ struct PortScanView: View {
         .toolbar {
             if progress != nil && !run.isRunning { ResultActions(text: report) }
         }
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty || ports == nil, identifier: "tool.action") {

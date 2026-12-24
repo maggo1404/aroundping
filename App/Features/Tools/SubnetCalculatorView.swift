@@ -18,14 +18,17 @@ struct SubnetCalculatorView: View {
                 }
             }
             if let ip {
-                Section("Result") {
+                Section {
                     ForEach(Array(rows(ip).enumerated()), id: \.offset) { _, row in
                         LabeledContent {
                             Text(verbatim: row.value).monospacedDigit().textSelection(.enabled)
+                                .foregroundStyle(Color.explanatory)
                         } label: {
                             Text(row.title)
                         }
                     }
+                } header: {
+                    Text("Result").readableHeader()
                 }
             }
         }

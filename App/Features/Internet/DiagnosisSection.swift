@@ -132,6 +132,7 @@ struct DiagnosisSection: View {
                     Image(systemName: verdict.isProblem ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(verdict.isProblem ? Theme.warning : Theme.online)
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .accessibilityIdentifier("diagnosis.verdict")
             }
             ForEach(ConnectivityCheck.Target.allCases, id: \.self) { target in
@@ -148,7 +149,7 @@ struct DiagnosisSection: View {
                 .accessibilityIdentifier("diagnosis.run")
             }
         } header: {
-            Text("Connection Diagnosis")
+            Text("Connection Diagnosis").readableHeader()
         } footer: {
             Text("Checks your router, name lookup and the internet, and contacts Cloudflare, Google, Apple and GitHub.").foregroundStyle(Color.explanatory)
         }
@@ -160,21 +161,20 @@ struct DiagnosisSection: View {
             HStack(spacing: Theme.Spacing.small) {
                 Text(check.target.title)
                 Spacer()
-                status(check)
+                status(check, markTrails: true)
             }
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text(check.target.title)
-                status(check)
+                status(check, markTrails: false)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func status(_ check: ConnectivityCheck) -> some View {
+    /// In one-line rows the mark goes last, so the marks line up whatever the length of the values.
+    private func status(_ check: ConnectivityCheck, markTrails: Bool) -> some View {
         HStack(spacing: Theme.Spacing.small) {
-            Image(systemName: check.isReachable ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                .foregroundStyle(check.isReachable ? Theme.online : Theme.danger)
-                .accessibilityHidden(true)
+            if !markTrails { mark(check) }
             if !check.isReachable {
                 Text("No answer")
             } else if let latency = check.latency {
@@ -182,7 +182,14 @@ struct DiagnosisSection: View {
             } else {
                 Text("Answers")
             }
+            if markTrails { mark(check) }
         }
         .foregroundStyle(Color.explanatory)
+    }
+
+    private func mark(_ check: ConnectivityCheck) -> some View {
+        Image(systemName: check.isReachable ? "checkmark.circle.fill" : "xmark.octagon.fill")
+            .foregroundStyle(check.isReachable ? Theme.online : Theme.danger)
+            .accessibilityHidden(true)
     }
 }

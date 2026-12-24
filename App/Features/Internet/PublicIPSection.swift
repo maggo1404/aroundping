@@ -11,17 +11,17 @@ struct PublicIPSection: View {
         Section {
             if let info {
                 LabeledContent("IP Address") {
-                    Text(verbatim: info.ip).textSelection(.enabled)
+                    Text(verbatim: info.ip).textSelection(.enabled).foregroundStyle(Color.explanatory)
                 }
                 .accessibilityIdentifier("publicIP.address")
                 if let provider = info.provider {
-                    LabeledContent("Provider", value: provider)
+                    LabeledContent("Provider", explained: provider)
                 }
                 if let asn = info.asn {
-                    LabeledContent("AS Number", value: "AS" + String(asn))
+                    LabeledContent("AS Number", explained: "AS" + String(asn))
                 }
                 if let place = place(info) {
-                    LabeledContent("Approximate Location", value: place)
+                    LabeledContent("Approximate Location", explained: place)
                 }
                 CopyButton(title: "Copy IP Address", text: info.ip)
             }
@@ -33,7 +33,7 @@ struct PublicIPSection: View {
             }
             if let error = run.error { ErrorRow(error: error) }
         } header: {
-            Text("Public Address")
+            Text("Public Address").readableHeader()
         } footer: {
             Text("This asks Cloudflare, or ipify if Cloudflare does not answer, which address and provider you use. Nothing is sent until you tap the button.").foregroundStyle(Color.explanatory)
         }

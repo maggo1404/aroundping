@@ -71,7 +71,7 @@ struct HistoryView: View {
                         }
                     }
                 } header: {
-                    Text(verbatim: day.date.formatted(date: .complete, time: .omitted))
+                    Text(verbatim: day.date.formatted(date: .complete, time: .omitted)).readableHeader()
                 }
             }
         }
@@ -81,6 +81,7 @@ struct HistoryView: View {
                     Label("No Events Yet", systemImage: "clock.arrow.circlepath")
                 } description: {
                     Text("New devices and devices coming or going show up here after later scans.")
+                        .foregroundStyle(Color.explanatory)
                 }
             }
         }

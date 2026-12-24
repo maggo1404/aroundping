@@ -5,7 +5,7 @@ import XCTest
 final class ScreenshotTests: XCTestCase {
     private static let tabs = ["devices", "internet", "security", "tools"]
 
-    @MainActor func testLightFlowsAndAccessibility() {
+    @MainActor func testInternet() {
         continueAfterFailure = true
         let app = launch()
         for (index, tab) in Self.tabs.enumerated() {
@@ -14,23 +14,35 @@ final class ScreenshotTests: XCTestCase {
             audit(app, tab: tab)
         }
 
+        open(tab: 1, in: app)
+        runSpeedTest(app)
+        keep(app, "light-internet-speed-result")
+        audit(app, tab: "speed result")
+        let diagnose = reach("diagnosis.run", in: app)
+        assertReadable(app.staticTexts["Connection Diagnosis"], in: app)
+        diagnose.tap()
+        XCTAssertTrue(element("diagnosis.verdict", in: app).waitForExistence(timeout: 20), "Diagnosis has no verdict")
+        reach("diagnosis.verdict", in: app)
+        keep(app, "light-internet-diagnosis")
+        audit(app, tab: "diagnosis")
+
+        // The chart needs a second result.
+        runSpeedTest(app)
+        reach("speedTest.chart", in: app)
+        keep(app, "light-internet-history")
+        audit(app, tab: "speed history")
+    }
+
+    @MainActor func testSecurity() {
+        continueAfterFailure = true
+        let app = launch()
         // A second demo scan finds one unknown device, which the security check must list.
-        open(tab: 0, in: app)
         element("scan-button", in: app).tap()
         pause(6)
 
-        open(tab: 1, in: app)
-        reach("speedTest.start", in: app).tap()
-        XCTAssertTrue(element("speedTest.download", in: app).waitForExistence(timeout: 60), "Speed test has no result")
-        waitUntilStill(app)
-        keep(app, "light-internet-speed-result")
-        audit(app, tab: "speed result")
-        reach("diagnosis.run", in: app).tap()
-        XCTAssertTrue(element("diagnosis.verdict", in: app).waitForExistence(timeout: 20), "Diagnosis has no verdict")
-        keep(app, "light-internet-diagnosis")
-
         runSecurityCheck(app)
         keep(app, "light-security-result")
+        audit(app, tab: "security result")
         XCTAssertTrue(finding("", in: app).exists || reach(finding("", in: app), in: app).exists, "No security finding")
         reach(finding("unknownDevice", in: app), in: app).tap()
         let markKnown = reach("security.markKnown", in: app)
@@ -39,17 +51,74 @@ final class ScreenshotTests: XCTestCase {
         markKnown.tap()
         XCTAssertTrue(markKnown.waitForNonExistence(timeout: 5), "Confirmed device is still listed")
 
+        app.swipeUp(velocity: .slow)
+        app.swipeUp(velocity: .slow)
+        keep(app, "light-security-end")
+        audit(app, tab: "security end")
+        assertReadable(text(beginning: "This cannot find every camera", in: app), in: app)
+    }
+
+    @MainActor func testDevicesAndSettings() {
+        continueAfterFailure = true
+        let app = launch()
+        app.swipeUp(velocity: .slow)
+        audit(app, tab: "devices scrolled")
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+
+        reach("device-row-192.168.178.1", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Addresses"].waitForExistence(timeout: 5), "No device detail")
+        keep(app, "light-device-detail")
+        audit(app, tab: "device detail")
+        assertReadable(app.staticTexts["Addresses"], in: app)
+        app.swipeUp(velocity: .slow)
+        audit(app, tab: "device detail scrolled")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let settings = element("settings-button", in: app)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "No settings")
+        keep(app, "light-settings")
+        audit(app, tab: "settings")
+        app.swipeUp(velocity: .slow)
+        audit(app, tab: "settings scrolled")
+    }
+
+    @MainActor func testTools() {
+        continueAfterFailure = true
+        let app = launch()
         open(tab: 3, in: app)
-        reach("tools.ping", in: app).tap()
-        let field = element("hostField", in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        reach(field, in: app).tap()
-        field.typeText("192.168.1.1\n")
+
+        openTool("tools.ping", host: "192.168.178.1", in: app)
         XCTAssertTrue(element("ping.chart", in: app).waitForExistence(timeout: 20), "Ping shows no replies")
         // Let the run finish so the audit sees a still screen.
         pause(10)
         keep(app, "light-tools-ping")
         audit(app, tab: "ping")
+        app.swipeUp(velocity: .slow)
+        audit(app, tab: "ping scrolled")
+        back(app)
+
+        openTool("tools.traceroute", host: "example.com", in: app)
+        XCTAssertTrue(app.staticTexts["Route"].waitForExistence(timeout: 10), "No route")
+        pause(3)
+        keep(app, "light-tools-traceroute")
+        audit(app, tab: "traceroute")
+        assertReadable(text(beginning: "Some routers do not answer", in: app), in: app)
+        back(app)
+
+        openTool("tools.dns", host: "example.com", in: app)
+        XCTAssertTrue(app.staticTexts["Answer"].waitForExistence(timeout: 10), "No DNS answer")
+        keep(app, "light-tools-dns")
+        audit(app, tab: "DNS result")
+        back(app)
+
+        // Filled in from the current network.
+        reach("tools.subnet", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Result"].waitForExistence(timeout: 5), "No subnet result")
+        keep(app, "light-tools-subnet")
+        audit(app, tab: "subnet calculator")
     }
 
     @MainActor func testDarkAppearance() {
@@ -62,8 +131,10 @@ final class ScreenshotTests: XCTestCase {
             // Only colours differ from the light run, so layout is not audited again.
             audit(app, tab: tab, for: .contrast)
         }
+        assertReadable(app.staticTexts["Connection"], in: app)
         runSecurityCheck(app)
         keep(app, "dark-security-result")
+        audit(app, tab: "dark security result", for: .contrast)
     }
 
     @MainActor func testGerman() {
@@ -72,9 +143,11 @@ final class ScreenshotTests: XCTestCase {
         for (index, tab) in Self.tabs.enumerated() {
             open(tab: index, in: app)
             keep(app, "german-\(tab)")
+            audit(app, tab: "German \(tab)", for: .textClipped)
         }
         runSecurityCheck(app)
         keep(app, "german-security-result")
+        audit(app, tab: "German security result", for: .textClipped)
     }
 
     /// Accessibility audit at a large text size, and proof that text follows the setting.
@@ -112,9 +185,12 @@ final class ScreenshotTests: XCTestCase {
             scroll(to: element, in: app)
             if element.exists { heights[name] = element.frame.height } else { XCTFail("'\(name)' not found") }
         }
-        func text(_ start: String) -> XCUIElement {
-            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
-        }
+        func text(_ start: String) -> XCUIElement { self.text(beginning: start, in: app) }
+
+        open(tab: 0, in: app)
+        note("Device count", app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+ online")).firstMatch)
+        // The row is one element with name, hardware and address.
+        note("Device row", element("device-row-192.168.178.1", in: app))
 
         open(tab: 2, in: app)
         note("Security intro", text("The check looks for"))
@@ -156,6 +232,35 @@ final class ScreenshotTests: XCTestCase {
         // The demo scan takes about three seconds and has no language-independent end marker.
         pause(4)
         return app
+    }
+
+    @MainActor private func text(beginning start: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
+    @MainActor private func runSpeedTest(_ app: XCUIApplication) {
+        // The result rows only exist while the top of the list is near the screen.
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        reach("speedTest.start", in: app).tap()
+        // The upload row only exists once there is a result, and leaves when the next run starts.
+        let result = element("speedTest.upload", in: app)
+        _ = result.waitForNonExistence(timeout: 2)
+        XCTAssertTrue(result.waitForExistence(timeout: 60), "Speed test has no result")
+        waitUntilStill(app)
+    }
+
+    @MainActor private func openTool(_ identifier: String, host: String, in app: XCUIApplication) {
+        reach(identifier, in: app).tap()
+        let field = element("hostField", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        reach(field, in: app).tap()
+        field.typeText(host + "\n")
+    }
+
+    @MainActor private func back(_ app: XCUIApplication) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        pause(1)
     }
 
     @MainActor private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
@@ -265,12 +370,30 @@ final class ScreenshotTests: XCTestCase {
 
     /// WCAG contrast of white text against the button's most frequent colour, its fill.
     @MainActor private func assertWhiteReadable(on button: XCUIElement) {
-        guard let image = button.screenshot().image.cgImage else { return XCTFail("No button screenshot") }
+        let colours = colours(of: button)
+        guard let fill = colours.max(by: { $0.value < $1.value })?.key else { return XCTFail("Empty button screenshot") }
+        XCTAssertGreaterThanOrEqual(contrast(1, luminance(fill)), 4.5, "Button fill \(fill) is too light for white text")
+    }
+
+    /// Measures a plain text on screen: its background is the most frequent colour, its ink the one furthest from it.
+    @MainActor private func assertReadable(_ text: XCUIElement, in app: XCUIApplication) {
+        reach(text, in: app)
+        waitUntilStill(app)
+        let colours = colours(of: text)
+        guard let back = colours.max(by: { $0.value < $1.value })?.key else { return XCTFail("Empty text screenshot") }
+        // Single odd pixels are not ink.
+        let best = colours.filter { $0.value >= 4 }.map { contrast(luminance($0.key), luminance(back)) }.max() ?? 1
+        XCTAssertGreaterThanOrEqual(best, 4.5, "'\(text.label)' is too pale: \(best)")
+    }
+
+    /// How often each colour occurs in an element's pixels.
+    @MainActor private func colours(of element: XCUIElement) -> [[UInt8]: Int] {
+        guard let image = element.screenshot().image.cgImage else { return [:] }
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { buffer in
             let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
@@ -278,20 +401,20 @@ final class ScreenshotTests: XCTestCase {
         for start in stride(from: 0, to: pixels.count, by: 4) {
             counts[Array(pixels[start..<start + 3]), default: 0] += 1
         }
-        guard let fill = counts.max(by: { $0.value < $1.value })?.key else { return XCTFail("Empty button screenshot") }
-        let linear = fill.map { value -> Double in
+        return counts
+    }
+
+    private func luminance(_ colour: [UInt8]) -> Double {
+        let linear = colour.map { value -> Double in
             let channel = Double(value) / 255
             return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
         }
-        let luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-        XCTAssertGreaterThanOrEqual(1.05 / (luminance + 0.05), 4.5, "Button fill \(fill) is too light for white text")
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 
-    /// Section headers of the English audit runs. The system draws them in its own secondary colour.
-    private static let sectionHeaders: Set<String> = [
-        "Online", "Offline", "Connection", "Network", "Connection Diagnosis", "Public Address", "History", "Latency",
-        "Statistics", "Replies", "High Risk", "Medium Risk", "Low Risk", "For Your Information", "Router", "Cameras",
-    ]
+    private func contrast(_ first: Double, _ second: Double) -> Double {
+        (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
 
     @MainActor private func audit(_ app: XCUIApplication, tab: String,
                                   for types: XCUIAccessibilityAuditType = [.contrast, .hitRegion, .textClipped]) {
@@ -300,9 +423,11 @@ final class ScreenshotTests: XCTestCase {
         // The audit reports this button in some runs although its pixels pass; so they are measured here instead.
         let speedButton = element("speedTest.start", in: app)
         if speedButton.exists { assertWhiteReadable(on: speedButton) }
-        let tabBar = app.tabBars.firstMatch.frame
+        // A sheet covers the tab bar.
+        let bar = app.tabBars.firstMatch
+        let tabBar = bar.exists && bar.isHittable ? bar.frame : CGRect.null
         // Top edge of whatever floats at the bottom of this screen.
-        var barTop = tabBar.minY
+        var barTop = tabBar.isNull ? app.frame.maxY : tabBar.minY
         var actionBar = CGRect.null
         for identifier in ["speedTest.start", "security.check", "tool.action"] {
             let bar = element(identifier, in: app)
@@ -311,26 +436,40 @@ final class ScreenshotTests: XCTestCase {
             barTop = min(barTop, bar.frame.minY)
         }
         var problems: [String] = []
+        var unlocated: [String] = []
         do {
             try app.performAccessibilityAudit(for: types) { issue in
                 // Contrast reports without an element come from system materials and cannot be located or fixed.
-                guard let element = issue.element else { return issue.auditType == .contrast }
+                // They are logged below.
+                guard let element = issue.element else {
+                    if issue.auditType == .contrast {
+                        unlocated.append("\(issue.compactDescription): \(issue.detailedDescription)")
+                        return true
+                    }
+                    return false
+                }
                 let frame = element.frame
                 if issue.auditType == .contrast && element.label == "Start Speed Test" { return true }
                 // The system draws the tab bar; its labels do not grow and use the large content viewer instead.
                 if tabBar.contains(frame) { return true }
                 // Content that reaches under the floating bars is judged through them. The action button is not.
                 if frame.maxY > barTop && !actionBar.contains(frame) { return true }
-                // The search field and the section headers are drawn by the system.
+                // The search field is drawn by the system.
                 if element.elementType == .searchField { return true }
-                if issue.auditType == .contrast && element.elementType == .staticText
-                    && Self.sectionHeaders.contains(element.label) { return true }
                 // Collected below, because the audit's own failures do not name the element.
                 problems.append("\(issue.compactDescription): '\(element.label.prefix(50))' #\(element.identifier) type \(element.elementType.rawValue) \(frame.integral)")
                 return true
             }
         } catch {
             XCTFail("Accessibility audit of \(tab) could not run: \(error)")
+        }
+        if !unlocated.isEmpty {
+            let log = "Audit of \(tab): \(unlocated.count) contrast reports without an element\n" + unlocated.joined(separator: "\n")
+            print(log)
+            let attachment = XCTAttachment(string: log)
+            attachment.name = "audit-unlocated-\(tab)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
         for problem in problems { XCTFail("Audit of \(tab): \(problem)") }
     }

@@ -22,7 +22,7 @@ struct TracerouteView: View {
             }
             ErrorSection(error: run.error)
             if !hops.isEmpty || run.isRunning {
-                Section("Route") {
+                Section {
                     ForEach(hops) { hop in row(hop) }
                     if run.isRunning {
                         ProgressView("Looking for hop \(hops.count + 1)")
@@ -30,6 +30,8 @@ struct TracerouteView: View {
                     if isComplete && !hops.contains(where: \.isDestination) {
                         Label("Destination not reached", systemImage: "flag.slash")
                     }
+                } header: {
+                    Text("Route").readableHeader()
                 }
             }
         }
@@ -40,7 +42,6 @@ struct TracerouteView: View {
         .toolbar {
             if !hops.isEmpty { ResultActions(text: report) }
         }
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty, identifier: "tool.action") {
@@ -52,19 +53,19 @@ struct TracerouteView: View {
 
     private func row(_ hop: TracerouteHop) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.regular) {
-            Text(verbatim: "\(hop.ttl)").monospacedDigit().foregroundStyle(.secondary)
+            Text(verbatim: "\(hop.ttl)").monospacedDigit().foregroundStyle(Color.explanatory)
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if let address = hop.address {
                     Text(verbatim: hop.hostname ?? address)
                     if hop.hostname != nil {
-                        Text(verbatim: address).font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: address).font(.footnote).foregroundStyle(Color.explanatory)
                     }
                 } else {
-                    Text("No answer").foregroundStyle(.secondary)
+                    Text("No answer").foregroundStyle(Color.explanatory)
                 }
                 if !hop.latencies.isEmpty {
                     Text(verbatim: hop.latencies.map { Format.latency($0) }.joined(separator: " · "))
-                        .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.footnote).monospacedDigit().foregroundStyle(Color.explanatory)
                 }
                 if hop.isDestination {
                     Label("Destination reached", systemImage: "flag.checkered").font(.footnote)

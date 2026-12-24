@@ -30,10 +30,16 @@ struct PingView: View {
                 Section { ProgressView("Waiting for the first reply") }
             }
             if !replies.isEmpty {
-                Section("Latency") { chart }
+                Section {
+                    chart
+                } header: {
+                    Text("Latency").readableHeader()
+                }
                 statisticsSection
-                Section("Replies") {
+                Section {
                     ForEach(replies.reversed()) { reply in row(reply) }
+                } header: {
+                    Text("Replies").readableHeader()
                 }
             }
         }
@@ -44,7 +50,6 @@ struct PingView: View {
         .toolbar {
             if !replies.isEmpty { ResultActions(text: report) }
         }
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
                              isDisabled: trimmedHost.isEmpty, identifier: "tool.action") {
@@ -78,25 +83,30 @@ struct PingView: View {
     }
 
     private var statisticsSection: some View {
-        Section("Statistics") {
-            LabeledContent("Sent", value: statistics.sent.formatted())
+        Section {
+            LabeledContent("Sent", explained: statistics.sent.formatted())
                 .accessibilityIdentifier("ping.sent")
-            LabeledContent("Received", value: statistics.received.formatted())
-            LabeledContent("Lost", value: statistics.loss.formatted(.percent.precision(.fractionLength(0...1))))
-            LabeledContent("Minimum", value: text(statistics.minimum))
-            LabeledContent("Average", value: text(statistics.average))
-            LabeledContent("Maximum", value: text(statistics.maximum))
-            LabeledContent("Jitter", value: text(statistics.jitter))
+            LabeledContent("Received", explained: statistics.received.formatted())
+            LabeledContent("Lost", explained: statistics.loss.formatted(.percent.precision(.fractionLength(0...1))))
+            LabeledContent("Minimum", explained: text(statistics.minimum))
+            LabeledContent("Average", explained: text(statistics.average))
+            LabeledContent("Maximum", explained: text(statistics.maximum))
+            LabeledContent("Jitter", explained: text(statistics.jitter))
+        } header: {
+            Text("Statistics").readableHeader()
         }
     }
 
     private func row(_ reply: PingReply) -> some View {
         LabeledContent {
-            switch reply.outcome {
-            case .reply(let latency): Text(verbatim: Format.latency(latency)).monospacedDigit()
-            case .timeout: Text("No reply")
-            case .unreachable: Text("Unreachable")
+            Group {
+                switch reply.outcome {
+                case .reply(let latency): Text(verbatim: Format.latency(latency)).monospacedDigit()
+                case .timeout: Text("No reply")
+                case .unreachable: Text("Unreachable")
+                }
             }
+            .foregroundStyle(Color.explanatory)
         } label: {
             Text(verbatim: "#\(reply.sequence)  \(reply.address)")
         }

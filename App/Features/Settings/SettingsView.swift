@@ -33,7 +33,7 @@ struct SettingsView: View {
                         DeliveryHints(state: delivery, appRefreshOn: backgroundRefresh)
                     }
                 } header: {
-                    Text("Notifications")
+                    Text("Notifications").readableHeader()
                 } footer: {
                     Text("Sent after scans while AroundPing is open and after background refreshes. Choose devices for presence messages on their detail page.")
                         .foregroundStyle(Color.explanatory)

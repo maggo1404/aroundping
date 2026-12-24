@@ -147,7 +147,7 @@ struct DevicesView: View {
                     ContentUnavailableView {
                         Label("No Wi-Fi", systemImage: "wifi.slash")
                     } description: {
-                        Text("Connect your iPhone to Wi-Fi to find devices.")
+                        Text("Connect your iPhone to Wi-Fi to find devices.").foregroundStyle(Color.explanatory)
                     }
                 } else {
                     Label("No Wi-Fi. You see the last saved state.", systemImage: "wifi.slash")
@@ -162,7 +162,7 @@ struct DevicesView: View {
                     ContentUnavailableView {
                         Label("No Devices Yet", systemImage: "dot.radiowaves.left.and.right")
                     } description: {
-                        Text("Scan your network to see what is connected.")
+                        Text("Scan your network to see what is connected.").foregroundStyle(Color.explanatory)
                     } actions: {
                         Button("Scan Network") { model.startScan() }
                             .buttonStyle(.borderedProminent)
@@ -179,7 +179,7 @@ struct DevicesView: View {
         ContentUnavailableView {
             Label { Text(title) } icon: { Image(systemName: symbol) }
         } description: {
-            Text(advice)
+            Text(advice).foregroundStyle(Color.explanatory)
         } actions: {
             actions()
         }
@@ -221,10 +221,12 @@ struct DevicesView: View {
     @ViewBuilder
     private func section(_ title: LocalizedStringKey, _ devices: [Device]) -> some View {
         if !devices.isEmpty {
-            Section(title) {
+            Section {
                 ForEach(devices) { device in
                     DeviceListRow(device: device)
                 }
+            } header: {
+                Text(title).readableHeader()
             }
         }
     }

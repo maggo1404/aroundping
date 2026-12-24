@@ -8,7 +8,7 @@ struct SpeedHistorySection: View {
     let delete: @MainActor ([UUID]) -> Void
 
     var body: some View {
-        Section("History") {
+        Section {
             if history.isEmpty {
                 Text("No results yet. Your speed tests are kept on this iPhone only.")
                     .foregroundStyle(Color.explanatory)
@@ -16,6 +16,8 @@ struct SpeedHistorySection: View {
             if history.count > 1 { chart }
             ForEach(history) { result in row(result) }
                 .onDelete { offsets in delete(offsets.map { history[$0].id }) }
+        } header: {
+            Text("History").readableHeader()
         }
     }
 

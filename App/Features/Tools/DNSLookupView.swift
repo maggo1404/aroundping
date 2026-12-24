@@ -36,7 +36,7 @@ struct DNSLookupView: View {
                 Section { ProgressView("Asking the DNS server") }
             }
             if let answer {
-                Section("Answer") {
+                Section {
                     if answer.records.isEmpty {
                         Text("The server has no record of this type for that name.")
                     }
@@ -44,15 +44,17 @@ struct DNSLookupView: View {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                             Text(verbatim: record.value)
                             Text(verbatim: "\(record.type.label) · \(record.name) · TTL \(record.ttl)")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.explanatory)
                         }
                         .textSelection(.enabled)
                         .accessibilityElement(children: .combine)
                     }
+                } header: {
+                    Text("Answer").readableHeader()
                 }
                 Section {
-                    LabeledContent("Server", value: answer.server)
-                    LabeledContent("Response Time", value: Format.latency(answer.duration))
+                    LabeledContent("Server", explained: answer.server)
+                    LabeledContent("Response Time", explained: Format.latency(answer.duration))
                 }
             }
         }
@@ -63,7 +65,6 @@ struct DNSLookupView: View {
         .toolbar {
             if let answer, !answer.records.isEmpty { ResultActions(text: report(answer)) }
         }
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Look Up", symbol: "magnifyingglass", isRunning: run.isRunning,
                              isDisabled: trimmed(name).isEmpty, identifier: "tool.action") {

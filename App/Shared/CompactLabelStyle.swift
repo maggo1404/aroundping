@@ -5,7 +5,7 @@ import SwiftUI
 struct CompactLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.tight) {
-            configuration.icon
+            configuration.icon.accessibilityHidden(true)
             configuration.title.fixedSize(horizontal: false, vertical: true)
         }
     }

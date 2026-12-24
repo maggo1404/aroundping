@@ -27,7 +27,6 @@ struct InternetView: View {
             }
             .labelStyle(AlignedLabelStyle())
             .navigationTitle("Internet")
-            .scrollEdgeEffectStyle(.hard, for: .bottom)
             .safeAreaBar(edge: .bottom) {
                 PrimaryActionBar(title: "Start Speed Test", symbol: "gauge.with.needle", isRunning: test.run.isRunning,
                                  identifier: "speedTest.start") {
@@ -97,20 +96,19 @@ struct InternetView: View {
             }
             if let latency = test.latency {
                 if let result = test.result {
-                    LabeledContent("Download", value: Format.speed(result.download))
-                        .accessibilityIdentifier("speedTest.download")
-                    LabeledContent("Upload", value: result.uploadText)
+                    LabeledContent("Upload", explained: result.uploadText)
+                        .accessibilityIdentifier("speedTest.upload")
                 }
-                LabeledContent("Latency", value: Format.latency(latency))
+                LabeledContent("Latency", explained: Format.latency(latency))
                 if let jitter = test.jitter {
-                    LabeledContent("Jitter", value: Format.latency(jitter))
+                    LabeledContent("Jitter", explained: Format.latency(jitter))
                 }
                 if let result = test.result {
                     if let provider = result.provider {
-                        LabeledContent("Provider", value: provider)
+                        LabeledContent("Provider", explained: provider)
                     }
                     if let location = result.serverLocation {
-                        LabeledContent("Test Server", value: location)
+                        LabeledContent("Test Server", explained: CloudflareSite.name(for: location))
                     }
                 }
             }

@@ -32,10 +32,12 @@ struct DeviceEditView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Name") {
+                Section {
                     TextField(text: $name, prompt: Text(verbatim: device.identity.name ?? device.displayName)) {
                         Text("Name")
                     }
+                } header: {
+                    Text("Name").readableHeader()
                 }
                 Section {
                     Picker("Type", selection: $type) {
@@ -53,7 +55,7 @@ struct DeviceEditView: View {
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
                 } header: {
-                    Text("MAC Address")
+                    Text("MAC Address").readableHeader()
                 } footer: {
                     if macIsValid {
                         Text("Needed for Wake-on-LAN. You find it in your router or on the device.")
@@ -63,9 +65,11 @@ struct DeviceEditView: View {
                                     tint: Theme.danger)
                     }
                 }
-                Section("Notes") {
+                Section {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...8)
+                } header: {
+                    Text("Notes").readableHeader()
                 }
             }
             .navigationTitle("Edit Device")

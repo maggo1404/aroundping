@@ -42,7 +42,6 @@ struct SecurityView: View {
             }
             .labelStyle(AlignedLabelStyle())
             .navigationTitle("Security")
-            .scrollEdgeEffectStyle(.hard, for: .bottom)
             .safeAreaBar(edge: .bottom) {
                 PrimaryActionBar(title: "Check Network", symbol: "checkmark.shield", isRunning: check.run.isRunning,
                                  isDisabled: model.devices.isEmpty || model.isScanning || model.network == nil, identifier: "security.check") {
@@ -114,17 +113,18 @@ struct SecurityView: View {
                 }
                 if worst == nil {
                     Text("This does not prove that your network is secure. Weak passwords, outdated software and devices that were off cannot be detected.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.explanatory)
                 }
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("security.result")
-            LabeledContent("Devices Checked", value: report.checkedDevices.formatted())
+            LabeledContent("Devices Checked", explained: report.checkedDevices.formatted())
             if report.failedDevices > 0 {
-                LabeledContent("Could Not Be Checked", value: report.failedDevices.formatted())
+                LabeledContent("Could Not Be Checked", explained: report.failedDevices.formatted())
             }
             LabeledContent("Checked At") {
-                Text(report.date, format: .dateTime.hour().minute())
+                Text(report.date, format: .dateTime.hour().minute()).foregroundStyle(Color.explanatory)
             }
         }
     }
@@ -142,14 +142,15 @@ struct SecurityView: View {
                 } icon: {
                     Image(systemName: severity.symbol).foregroundStyle(severity.tint)
                 }
+                .readableHeader()
             }
         }
     }
 
     private func routerSection(_ report: SecurityCheck.Report) -> some View {
-        Section("Router") {
+        Section {
             if let audit = report.audit {
-                LabeledContent("Open Ports", value: audit.openPorts.isEmpty
+                LabeledContent("Open Ports", explained: audit.openPorts.isEmpty
                     ? String(localized: "None found")
                     : audit.openPorts.sorted().map(String.init).joined(separator: ", "))
                 if let mappings = audit.portMappings {
@@ -160,7 +161,7 @@ struct SecurityView: View {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                             Text("Internet port \(String(mapping.externalPort)) leads to \(mapping.internalClient), port \(String(mapping.internalPort))")
                             Text(verbatim: [mapping.transport, mapping.label].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.explanatory)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -169,10 +170,12 @@ struct SecurityView: View {
                 }
             } else if let error = report.routerError {
                 Text("The router could not be checked.")
-                Text(error.advice).font(.footnote).foregroundStyle(.secondary)
+                Text(error.advice).font(.footnote).foregroundStyle(Color.explanatory)
             } else {
                 Text("The router could not be checked because its address is unknown.")
             }
+        } header: {
+            Text("Router").readableHeader()
         }
     }
 
@@ -185,7 +188,7 @@ struct SecurityView: View {
                 FindingRow(finding: finding, device: model.devices.first { $0.id == finding.deviceID })
             }
         } header: {
-            Text("Cameras")
+            Text("Cameras").readableHeader()
         } footer: {
             Text("This cannot find every camera. Cameras on another network, with their own mobile connection, without any network, or disguised as something else stay invisible.").foregroundStyle(Color.explanatory)
         }

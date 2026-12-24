@@ -30,11 +30,6 @@ import UIKit
     }
 }
 
-extension Color {
-    /// The system's secondary grey reaches only about 3.4:1 on grouped backgrounds; this is for text people must read.
-    static var explanatory: Color { .primary.opacity(0.7) }
-}
-
 /// Wrapped text keeps its own column; at accessibility sizes the icon moves above it to give the text the full width.
 struct AlignedLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -48,12 +43,12 @@ struct AlignedLabelStyle: LabelStyle {
         var body: some View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    configuration.icon
+                    configuration.icon.accessibilityHidden(true)
                     configuration.title
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-                    configuration.icon.frame(minWidth: 28)
+                    configuration.icon.frame(minWidth: 28).accessibilityHidden(true)
                     configuration.title
                 }
             }

@@ -7,7 +7,7 @@ struct ToolsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Connection") {
+                Section {
                     link("Ping", "Is a host reachable, and how fast?", "waveform.path.ecg", id: "tools.ping") {
                         PingView()
                     }
@@ -18,8 +18,10 @@ struct ToolsView: View {
                     link("Port Scan", "Which services a host offers", "door.left.hand.open", id: "tools.ports") {
                         PortScanView()
                     }
+                } header: {
+                    Text("Connection").readableHeader()
                 }
-                Section("Network") {
+                Section {
                     link("DNS Lookup", "Records behind a domain name", "magnifyingglass", id: "tools.dns") {
                         DNSLookupView()
                     }
@@ -29,6 +31,8 @@ struct ToolsView: View {
                     link("Subnet Calculator", "Addresses, mask and host range", "function", id: "tools.subnet") {
                         SubnetCalculatorView()
                     }
+                } header: {
+                    Text("Network").readableHeader()
                 }
             }
             .labelStyle(AlignedLabelStyle())
