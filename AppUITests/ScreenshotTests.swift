@@ -215,6 +215,7 @@ final class ScreenshotTests: XCTestCase {
             actionBar = bar.frame
             barTop = min(barTop, bar.frame.minY)
         }
+        var problems: [String] = []
         do {
             try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .textClipped, .dynamicType]) { issue in
                 // Contrast reports without an element come from system materials and cannot be located or fixed.
@@ -226,11 +227,15 @@ final class ScreenshotTests: XCTestCase {
                 if frame.maxY > barTop && !actionBar.contains(frame) { return true }
                 // The search field and the section headers are drawn by the system.
                 if element.elementType == .searchField { return true }
-                return issue.auditType == .contrast && element.elementType == .staticText
-                    && Self.sectionHeaders.contains(element.label)
+                if issue.auditType == .contrast && element.elementType == .staticText
+                    && Self.sectionHeaders.contains(element.label) { return true }
+                // Collected below, because the audit's own failures do not name the element.
+                problems.append("\(issue.compactDescription): '\(element.label.prefix(50))' #\(element.identifier) type \(element.elementType.rawValue) \(frame.integral)")
+                return true
             }
         } catch {
             XCTFail("Accessibility audit of \(tab) could not run: \(error)")
         }
+        for problem in problems { XCTFail("Audit of \(tab): \(problem)") }
     }
 }
