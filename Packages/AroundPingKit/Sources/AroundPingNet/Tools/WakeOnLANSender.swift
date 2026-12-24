@@ -74,6 +74,13 @@ public struct WakeOnLANSender: WakeOnLANSending {
         case .reachable:
             break
         }
-        throw access.failure(failures.last ?? 0)
+        // A sleeping device answers no ARP request, so iOS cannot unicast to it either: what would
+        // have worked is the broadcast it refused.
+        let failure = failures.last ?? 0
+        let broadcasts = failures.prefix(2 * Self.ports.count)
+        if (failure == EHOSTUNREACH || failure == EHOSTDOWN), broadcasts.allSatisfy(Self.isBroadcastRefusal) {
+            throw NetworkToolError.broadcastNotAllowed
+        }
+        throw access.failure(failure)
     }
 }

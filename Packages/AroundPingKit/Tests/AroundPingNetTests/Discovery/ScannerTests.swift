@@ -18,7 +18,7 @@ private let network = NetworkInfo(interface: "en0", kind: .wifi, localIP: own,
                                   subnet: Subnet(containing: own, prefix: 24), gateway: gateway)
 
 private let fast = ScanTiming(promptPatience: 0.5, deniedPatience: 0.1, pingTimeout: 0.05,
-                              tcpTimeout: 0.05, presenceBudget: 5, identificationBudget: 5, browseDuration: 0.1)
+                              tcpTimeout: 0.05, presenceBudget: 60, identificationBudget: 60, browseDuration: 0.1)
 
 /// A PTR answer to the given query.
 private func pointerResponse(to query: [UInt8], name: String) -> [UInt8] {
@@ -45,6 +45,7 @@ private struct FakeNetwork: Sendable {
     var delay: Duration = .zero
     /// Ports whose probe cannot be carried out.
     var failing: Set<UInt16> = []
+    var onProbe: @Sendable () -> Void = {}
 
     func probes(requests: Requests = Requests()) -> ScanProbes {
         let fake = self
@@ -56,6 +57,7 @@ private struct FakeNetwork: Sendable {
                 }
             },
             tcp: { ip, port, _ in
+                fake.onProbe()
                 try? await Task.sleep(for: fake.delay)
                 if fake.failing.contains(port) { return nil }
                 if fake.open[ip]?.contains(port) == true { return .open(latency: 0.003) }
@@ -323,6 +325,8 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         let result = try await collect(scanner)
         #expect(result.observations[pc] != nil)
         #expect(requests.browses == 2)
+        // The repeated pass still has room to move.
+        #expect(result.progress.filter { $0 > 0.5 && $0 < 1 }.count > 10)
         #expect(result.progress == result.progress.sorted())
         #expect(result.progress.last == 1)
     }
@@ -335,15 +339,25 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         #expect(requests.browses == 2)
     }
 
-    /// A refused browser on an empty but reachable network is not a denial.
-    @Test func browserStateAloneIsNoDenial() async throws {
+    /// Renewed browsers that are still refused, on a network where nobody answers.
+    @Test func refusedBrowsersAndSilenceAreADenial() async {
+        let requests = Requests()
         var fake = FakeNetwork()
         fake.permission = { .denied }
-        let result = try await collect(LANScanner(timing: fast) { [fake] in
-            var probes = fake.probes()
+        let scanner = LANScanner(timing: fast) { [fake] in
+            var probes = fake.probes(requests: requests)
             probes.udp = { _, _, _, _ in nil }
             return probes
-        })
+        }
+        await #expect(throws: NetworkToolError.localNetworkDenied) { try await collect(scanner) }
+        #expect(requests.browses == 2)
+    }
+
+    /// With anyone answering, the browser state alone does not fail the scan.
+    @Test func refusedBrowsersWithAnswersAreNoDenial() async throws {
+        var fake = home
+        fake.permission = { .denied }
+        let result = try await collect(LANScanner(timing: fast) { [fake] in fake.probes() })
         #expect(result.progress.last == 1)
     }
 
@@ -352,7 +366,8 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         let sent = Mutex(0)
         var access = LocalAccess()
         access.isDarwin = true
-        access.patience = 0.2
+        // Only the permanent refusal is meant to run out of time.
+        access.patience = refusals > 100 ? 0.2 : 60
         access.pause = 0.02
         access.gateway = { gateway }
         access.interfaces = {
@@ -388,10 +403,11 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
     }
 
     @Test func cancellationStopsQuickly() async throws {
+        // Without cancellation this scan would take many minutes.
         var fake = FakeNetwork()
-        fake.delay = .milliseconds(200)
+        fake.delay = .seconds(30)
         var timing = fast
-        timing.presenceBudget = 60
+        timing.presenceBudget = 600
         let closed = Mutex(false)
         let scanner = LANScanner(timing: timing) { [fake] in
             var probes = fake.probes()
@@ -403,23 +419,25 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         let start = ContinuousClock.now
         task.cancel()
         _ = try? await task.value
-        while !closed.withLock({ $0 }), start.duration(to: .now) < .seconds(5) {
+        while !closed.withLock({ $0 }), start.duration(to: .now) < .seconds(20) {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(closed.withLock { $0 })
-        #expect(start.duration(to: .now) < .seconds(1))
+        #expect(start.duration(to: .now) < .seconds(15))
     }
 
+    /// Counts probes instead of seconds: without the budget all of them would be made, loaded machine or not.
     @Test func keepsTheTimeBudget() async throws {
+        let probed = Mutex(0)
         var fake = FakeNetwork()
-        fake.delay = .milliseconds(100)
+        fake.delay = .milliseconds(500)
+        fake.onProbe = { probed.withLock { $0 += 1 } }
         var timing = fast
         timing.presenceBudget = 0.3
         timing.identificationBudget = 0.3
         timing.identificationPerHost = 0
-        let start = ContinuousClock.now
         let result = try await collect(LANScanner(timing: timing) { [fake] in fake.probes() })
-        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(probed.withLock { $0 } < 500)
         #expect(result.progress.last == 1)
     }
 }

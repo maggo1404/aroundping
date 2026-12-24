@@ -33,7 +33,7 @@ extension NetworkToolError {
         case .serverRejected(let status):
             LocalizedStringResource("The server answered with status \(status). Try again later.")
         case .broadcastNotAllowed:
-            LocalizedStringResource("iOS blocks sending to the whole network. Choose a known device or enter its last IP address.")
+            LocalizedStringResource("iOS blocks the wake signal to the whole network. Enter the device's last IP address, or use your router's wake function.")
         case .system(let code):
             LocalizedStringResource("Check your connection and try again. Error code \(Int(code)).")
         }

@@ -205,9 +205,14 @@ private func mutations(of bytes: [UInt8], count: Int = 1500) -> [[UInt8]] {
         #expect(name("<?xml version='1.0' encoding='latin1' ?>") == "Büro")
         #expect(name(#"<?xml version="1.0" encoding="UTF-8"?>"#) == "B\u{FFFD}ro")
         #expect(name(#"<?xml version="1.0"?>"#) == "B\u{FFFD}ro")
-        #expect(name(#"<?xml version="1.0" encoding="UTF-7"?>"#) == nil)
-        #expect(name(#"<?xml version="1.0" encoding="UTF-16"?>"#) == nil)
-        #expect(name(#"<?xml version="1.0" encoding="Shift_JIS"?>"#) == nil)
+        for charset in ["windows-1252", "CP1252", "ISO-8859-15"] {
+            #expect(name("<?xml version=\"1.0\" encoding=\"\(charset)\"?>") == "Büro")
+        }
+        for charset in ["UTF-7", "UTF-16", "Shift_JIS"] {
+            #expect(name("<?xml version=\"1.0\" encoding=\"\(charset)\"?>") == "B\u{FFFD}ro")
+        }
+        let hidden = #"<?xml version="1.0" encoding="Shift_JIS"?><!DOCTYPE r><r/>"#
+        #expect(UPnPXML.parse(Data(hidden.utf8)) == nil)
         #expect(name(#"<?xml version="1.0""#) == nil)
     }
 

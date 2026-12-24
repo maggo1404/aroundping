@@ -66,12 +66,14 @@ public struct CloudflareSpeedTest: SpeedTesting {
                                        serverLocation: info?.colo)))
     }
 
+    private static func mayUseMobileData(_ kind: NetworkInfo.Kind) -> Bool { kind != .wifi && kind != .wired }
+
     private func request(_ path: String, kind: NetworkInfo.Kind, timeout: TimeInterval = 15) -> URLRequest {
         var request = URLRequest(url: URL(string: path, relativeTo: configuration.base)?.absoluteURL ?? configuration.base)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = timeout
         // A test started on Wi-Fi must never continue over mobile data.
-        request.allowsCellularAccess = kind != .wifi && kind != .wired
+        request.allowsCellularAccess = Self.mayUseMobileData(kind)
         return request
     }
 
@@ -138,7 +140,7 @@ public struct CloudflareSpeedTest: SpeedTesting {
     private func phase(_ direction: Direction, kind: NetworkInfo.Kind, session: TransferSession,
                        report: @escaping @Sendable (Double, Double) -> Void) async throws -> Double {
         let duration = configuration.phaseDuration
-        let cap = kind == .cellular ? configuration.cellularByteCap : Int.max
+        let cap = Self.mayUseMobileData(kind) ? configuration.cellularByteCap : Int.max
         let counter = TransferSession.ByteCounter()
         let shared = Shared(configuration.streams)
         let payload = direction == .upload ? Data(count: direction.largestSize) : Data()

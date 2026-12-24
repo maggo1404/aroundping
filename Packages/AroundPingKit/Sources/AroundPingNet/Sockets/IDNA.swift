@@ -7,10 +7,17 @@ enum IDNA {
     /// Converts non-ASCII labels to their "xn--" form. mDNS (".local") names are UTF-8 on the wire.
     static func ascii(_ name: String) throws(NetworkToolError) -> String {
         guard !name.utf8.allSatisfy({ $0 < 128 }) else { return name }
-        var labels = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        if labels.last(where: { !$0.isEmpty })?.lowercased() == "local" { return name }
+        // The mappings browsers apply first: compatibility forms (full-width letters, Kelvin sign),
+        // the ideographic full stop as a label separator and the invisible soft hyphen.
+        var mapped = String.UnicodeScalarView()
+        for scalar in name.precomposedStringWithCompatibilityMapping.unicodeScalars where scalar != "\u{AD}" {
+            mapped.append(scalar == "\u{3002}" ? "." : scalar)
+        }
+        var labels = String(mapped).split(separator: ".", omittingEmptySubsequences: false).map { $0.lowercased() }
+        if labels.last(where: { !$0.isEmpty }) == "local" { return name }
         for index in labels.indices where !labels[index].utf8.allSatisfy({ $0 < 128 }) {
-            let normalised = labels[index].precomposedStringWithCanonicalMapping.lowercased()
+            // Lowercasing can leave combining marks behind.
+            let normalised = labels[index].precomposedStringWithCanonicalMapping
             guard let encoded = punycode(normalised), encoded.utf8.count <= 59 else { throw .invalidInput }
             labels[index] = "xn--" + encoded
         }

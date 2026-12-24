@@ -49,14 +49,25 @@ public struct DNSClient: DNSResolving {
         if let server, !server.trimmingCharacters(in: .whitespaces).isEmpty {
             // What the user asked for is never replaced by something else.
             let chosen = try Resolver.sanitize(server)
-            let response = try await ask(chosen, query, attempts: 2, each: timeout / 2, confirmsDenial: true)
+            let response = try await ask(chosen, query, timeout: timeout, retransmitAfter: timeout / 2,
+                                         confirmsDenial: true)
             return try answer(from: chosen, response, name: name)
         }
 
-        if let system = await systemServer(), system != fallback {
-            // The system server is only a guess (the router): give it a short chance.
+        let system = await systemServer()
+        if Self.isPrivateName(question) {
+            // Names of the own network must not reach a public server; the router's verdict stands.
+            guard let system else { throw NetworkToolError.noLocalNetwork }
+            let response = try await ask(system, query, timeout: timeout, retransmitAfter: timeout / 2,
+                                         confirmsDenial: true)
+            return try answer(from: system, response, name: name)
+        }
+        if let system, system != fallback {
+            // The system server is only a guess (the router): give it a short chance, with one
+            // retransmission so that a single lost packet does not send the name elsewhere.
             do {
-                let response = try await ask(system, query, attempts: 1, each: systemTimeout, confirmsDenial: false)
+                let response = try await ask(system, query, timeout: systemTimeout,
+                                             retransmitAfter: systemTimeout / 3, confirmsDenial: false)
                 if response.message.responseCode != Self.refused {
                     return try answer(from: system, response, name: name)
                 }
@@ -66,8 +77,37 @@ public struct DNSClient: DNSResolving {
             }
         }
         try Task.checkCancellation()
-        let response = try await ask(fallback, query, attempts: 2, each: timeout / 2, confirmsDenial: false)
+        let response = try await ask(fallback, query, timeout: timeout, retransmitAfter: timeout / 2,
+                                     confirmsDenial: false)
         return try answer(from: fallback, response, name: name)
+    }
+
+    /// Names that only mean something inside the own network, including reverse lookups of
+    /// private addresses.
+    static func isPrivateName(_ name: String) -> Bool {
+        var lower = name.lowercased()
+        while lower.hasSuffix(".") { lower.removeLast() }
+        let labels = lower.split(separator: ".")
+        if labels.count < 2 { return true }
+        if ["local", "fritz.box", "home.arpa", "lan", "internal"].contains(where: { lower == $0 || lower.hasSuffix("." + $0) }) {
+            return true
+        }
+        if lower.hasSuffix(".in-addr.arpa") {
+            // Labels are the octets in reverse order.
+            let octets = labels.dropLast(2).reversed().compactMap { UInt8($0) }
+            guard let first = octets.first else { return false }
+            let second = octets.count > 1 ? octets[1] : 0
+            return first == 10 || first == 127 || (first == 172 && (16...31).contains(second))
+                || (first == 192 && second == 168) || (first == 169 && second == 254)
+                || (first == 100 && (64...127).contains(second))
+        }
+        if lower.hasSuffix(".ip6.arpa") {
+            // Nibbles in reverse order: fc00::/7 (unique local), fe80::/10 (link-local) and ::1.
+            let nibbles = labels.dropLast(2).reversed().joined()
+            return nibbles.hasPrefix("fc") || nibbles.hasPrefix("fd") || ["fe8", "fe9", "fea", "feb"].contains(String(nibbles.prefix(3)))
+                || nibbles == String(repeating: "0", count: 31) + "1"
+        }
+        return false
     }
 
     private typealias Response = (message: DNSMessage, duration: TimeInterval)
@@ -80,22 +120,22 @@ public struct DNSClient: DNSResolving {
         }
     }
 
-    /// UDP with retransmissions, then TCP if the answer was truncated.
+    /// UDP with one retransmission, then TCP if the answer was truncated.
     private func ask(
-        _ server: String, _ query: [UInt8], attempts: Int, each: TimeInterval, confirmsDenial: Bool
+        _ server: String, _ query: [UInt8], timeout: TimeInterval, retransmitAfter: TimeInterval, confirmsDenial: Bool
     ) async throws -> Response {
         guard let resolved = try await Resolver.resolve(server).first else {
             throw NetworkToolError.hostNotFound(server)
         }
         let endpoint = resolved.with(port: port)
-        var attempt = 0
         var confirmed = false
-        while attempt < attempts {
+        while true {
             try Task.checkCancellation()
             switch await UDPProbe.request(
-                endpoint, payload: query, timeout: each, requiringSourcePort: true,
-                accept: { Self.isAnswer($0, to: query) }) {
+                endpoint, payload: query, timeout: timeout, requiringSourcePort: true,
+                retransmitAfter: retransmitAfter, accept: { Self.isAnswer($0, to: query) }) {
             case .answer(var bytes, var sent):
+                access.recordAnswer(from: endpoint.ipv4)
                 if bytes[2] & 0x02 != 0 {
                     sent = .now
                     bytes = try await exchangeOverTCP(query, with: endpoint)
@@ -104,7 +144,8 @@ public struct DNSClient: DNSResolving {
                 guard let message = DNSMessage(parsing: bytes) else { throw NetworkToolError.system(code: EBADMSG) }
                 return (message, duration)
             case .silent:
-                attempt += 1
+                try Task.checkCancellation()
+                throw NetworkToolError.timedOut
             case .failed(let code):
                 if confirmsDenial, !confirmed, access.suspects(code, destination: endpoint.ipv4) {
                     let verdict = try await access.confirm(code, destination: endpoint.ipv4)
@@ -118,8 +159,6 @@ public struct DNSClient: DNSResolving {
                 throw access.failure(code)
             }
         }
-        try Task.checkCancellation()
-        throw NetworkToolError.timedOut
     }
 
     /// A response with our id that repeats our question (names compare case-insensitively).

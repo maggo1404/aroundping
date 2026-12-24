@@ -187,6 +187,30 @@ private struct BrokenTransport: ICMPTransport {
         #expect(!Resolver.isShorthandNumeric("192.168.1.1"))
     }
 
+    @Test func mappingsBeforePunycode() throws {
+        #expect(try IDNA.ascii("日本語。jp") == "xn--wgv71a119e.jp")
+        #expect(try IDNA.ascii("ＥＸＡＭＰＬＥ.com") == "example.com")
+        #expect(try IDNA.ascii("exam\u{AD}ple.com") == "example.com")
+        #expect(try IDNA.ascii("\u{212A}elvin.example") == "kelvin.example")
+        #expect(try Resolver.hostName("ＥＸＡＭＰＬＥ.com") == "example.com")
+        #expect(throws: NetworkToolError.invalidInput) { try Resolver.hostName("１２３４") }
+    }
+
+    @Test func aRefusalIsRememberedUntilAccessIsProven() async throws {
+        let check = access { _ in EHOSTUNREACH }
+        var patient = check
+        patient.patience = 30
+        patient.deniedPatience = 0.1
+        #expect(try await check.confirm(EHOSTUNREACH, destination: target) == .denied)
+        let start = Deadline.now
+        #expect(try await patient.confirm(EHOSTUNREACH, destination: target) == .denied)
+        #expect(Deadline.now.seconds(since: start) < 5)
+        patient.recordAnswer(from: IPv4("8.8.8.8"))
+        #expect(patient.memory.wasDenied)
+        patient.recordAnswer(from: router)
+        #expect(!patient.memory.wasDenied)
+    }
+
     @Test func punycode() throws {
         #expect(try IDNA.ascii("bücher.example") == "xn--bcher-kva.example")
         #expect(try IDNA.ascii("MÜNCHEN.de") == "xn--mnchen-3ya.de")

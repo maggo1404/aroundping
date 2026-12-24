@@ -81,9 +81,12 @@ jobs:
       # Darwin sockets behave differently from Linux, so the kit tests also run here.
       - name: Kit tests on Darwin
         run: |
-          set -o pipefail
-          swift test --no-parallel --package-path Packages/AroundPingKit 2>&1 | tee kit.log | tail -40
+          status=0
+          swift test --no-parallel --package-path Packages/AroundPingKit > kit.log 2>&1 || status=$?
+          grep -E 'error:|✘|skipped|Test run with' kit.log || tail -40 kit.log
+          exit $status
       - name: UI tests with screenshots
+        if: ${{ !cancelled() }}
         run: |
           id=$(xcrun simctl list devices available | grep -E 'iPhone (16|17)( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')
           set +e

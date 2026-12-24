@@ -74,6 +74,12 @@ public struct LANScanner: NetworkScanning {
             guard verdict == .granted, passes == 1 else { break }
             bonjour.cancel()
             bonjour = probes.bonjour()
+            await store.repeatScan()
+        }
+        // The browsers were renewed when access seemed to exist; still refused and nobody there means refused.
+        if bonjour.permission() == .denied, await !store.remoteHostAnswered {
+            memory.set(true)
+            throw NetworkToolError.localNetworkDenied
         }
         memory.set(false)
         await store.progress(1)

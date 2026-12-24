@@ -20,10 +20,11 @@ public enum UDPProbe {
         case failed(Int32)
     }
 
-    /// Answers rejected by `accept` are ignored and the wait continues.
+    /// Answers rejected by `accept` are ignored and the wait continues. `retransmitAfter` sends the
+    /// payload a second time on the same socket, so a late answer to the first one still counts.
     static func request(
         _ endpoint: Endpoint, payload: [UInt8], timeout: TimeInterval, requiringSourcePort: Bool = false,
-        accept: @Sendable ([UInt8]) -> Bool
+        retransmitAfter: TimeInterval? = nil, accept: @Sendable ([UInt8]) -> Bool
     ) async -> Reply {
         guard await Limiter.probes.acquire() else { return .silent }
         defer { Limiter.probes.release() }
@@ -35,8 +36,14 @@ public enum UDPProbe {
         let code = Sys.sendDatagram(fd.raw, payload, to: endpoint)
         guard code == 0 else { return .failed(code) }
         let deadline = Deadline.after(timeout)
+        var retransmission = retransmitAfter.map { Deadline.after($0) }
         var idleWakes = 0
         while !Task.isCancelled, !deadline.hasPassed {
+            if let due = retransmission, due.hasPassed {
+                retransmission = nil
+                // A failure here changes nothing: the first datagram may still be answered.
+                _ = Sys.sendDatagram(fd.raw, payload, to: endpoint)
+            }
             switch Sys.receiveDatagram(fd.raw) {
             case .datagram(let bytes, let source):
                 if let source, source.addressBytes == endpoint.addressBytes,
@@ -44,8 +51,12 @@ public enum UDPProbe {
                     return .answer(bytes, sent: sent)
                 }
             case .wouldBlock:
-                guard await Reactor.shared.wait(fd.raw, for: .readable, until: deadline) == .ready else { return .silent }
-                idleWakes += 1
+                let wake = min(retransmission ?? deadline, deadline)
+                switch await Reactor.shared.wait(fd.raw, for: .readable, until: wake) {
+                case .ready: idleWakes += 1
+                case .timedOut: continue
+                case .cancelled: return .silent
+                }
                 // Readable again and again with nothing to read: do not spin.
                 if idleWakes > 16 { try? await Task.sleep(for: .milliseconds(10)) }
             case .failed(let code):

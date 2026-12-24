@@ -126,7 +126,7 @@ func homeNetwork() -> [InterfaceAddress] {
 /// An `iOS` view of the home network whose datagrams fail with whatever `send` returns.
 func access(patience: TimeInterval = 0.2, send: @escaping @Sendable (IPv4) -> Int32 = { _ in 0 }) -> LocalAccess {
     LocalAccess(interfaces: { homeNetwork() }, gateway: { IPv4("192.168.1.1") }, send: send,
-                isDarwin: true, patience: patience, pause: 0.02)
+                isDarwin: true, patience: patience, pause: 0.02, memory: AccessMemory())
 }
 
 // @unchecked: guarded by `lock`.

@@ -7,6 +7,8 @@ actor EvidenceStore {
     private let emit: @Sendable (ScanEvent) -> Void
     private var observations: [IPv4: DeviceObservation] = [:]
     private var fraction = -1.0
+    /// Where a repeated scan starts.
+    private var base = 0.0
     private var alive: Set<IPv4> = []
     /// Timeouts say something about a port only once its host is known to be there.
     private var timedOut: [IPv4: Set<UInt16>] = [:]
@@ -58,9 +60,20 @@ actor EvidenceStore {
         }
     }
 
+    /// The next pass fills what is left of the bar.
+    func repeatScan() { base = max(fraction, 0) }
+
     /// Never goes backwards.
     func progress(_ value: Double) {
-        let value = min(max(value, 0), 1)
+        var value = min(max(value, 0), 1)
+        if value < 1 {
+            if base > 0 {
+                value = base + (1 - base) * value
+            } else if !remoteHostAnswered {
+                // Until someone answers, the scan may have to be repeated: leave room for that.
+                value *= 0.5
+            }
+        }
         guard value > fraction, value - fraction >= 0.005 || value == 1 else { return }
         fraction = value
         emit(.progress(value))

@@ -192,7 +192,6 @@
  "Local Network Access": "Zugriff aufs lokale Netzwerk",
  "Your Data Stays Here": "Deine Daten bleiben hier",
  "Wake Signal Not Allowed": "Wecksignal nicht erlaubt",
- "iOS blocks sending to the whole network. Choose a known device or enter its last IP address.": "iOS blockiert das Senden an das ganze Netzwerk. Wähle ein bekanntes Gerät oder gib seine letzte IP-Adresse ein.",
  "No Internet Connection": "Keine Internetverbindung",
  "Turn on Wi-Fi or mobile data, then try again.": "Schalte WLAN oder mobile Daten ein und versuche es erneut.",
  "New Device on Your Network": "Neues Gerät in deinem Netzwerk",
@@ -201,5 +200,6 @@
  "%lld New Devices on Your Network": "%lld neue Geräte in deinem Netzwerk",
  "No Device Answered": "Kein Gerät hat geantwortet",
  "Guest networks often keep devices apart.": "Gastnetzwerke trennen Geräte oft voneinander.",
- "This device is no longer in the list. Open it again from the device list.": "Dieses Gerät ist nicht mehr in der Liste. Öffne es erneut über die Geräteliste."
+ "This device is no longer in the list. Open it again from the device list.": "Dieses Gerät ist nicht mehr in der Liste. Öffne es erneut über die Geräteliste.",
+ "iOS blocks the wake signal to the whole network. Enter the device's last IP address, or use your router's wake function.": "iOS blockiert das Wecksignal an das ganze Netzwerk. Gib die letzte IP-Adresse des Geräts ein oder nutze die Weckfunktion deines Routers."
 }

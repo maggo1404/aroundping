@@ -64,6 +64,7 @@ public struct ICMPPinger: Pinging {
                         continue
                     }
                     if case .reply = outcome {
+                        access.recordAnswer(from: destination.ipv4)
                         permitted = true
                         replaced = false
                     }

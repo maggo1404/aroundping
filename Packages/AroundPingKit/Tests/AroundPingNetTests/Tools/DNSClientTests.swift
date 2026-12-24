@@ -19,9 +19,10 @@ private func response(to query: [UInt8], flags: UInt16 = 0x8180, addresses: [[UI
     return bytes
 }
 
-/// System server and fallback are the same loopback server under two names.
-private func client(port: UInt16, timeout: TimeInterval = 2) -> DNSClient {
-    DNSClient(port: port, timeout: timeout, systemTimeout: 1, fallback: "localhost") { "127.0.0.1" }
+/// System server and fallback are the same loopback server under two names. The system timeout is
+/// generous so that a loaded machine does not reach the fallback by accident.
+private func client(port: UInt16, timeout: TimeInterval = 5, systemTimeout: TimeInterval = 10) -> DNSClient {
+    DNSClient(port: port, timeout: timeout, systemTimeout: systemTimeout, fallback: "localhost") { "127.0.0.1" }
 }
 
 @Suite struct DNSClientTests {
@@ -71,15 +72,68 @@ private func client(port: UInt16, timeout: TimeInterval = 2) -> DNSClient {
         let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
         let queries = Counter()
         let task = serveUDP(server.fd) { query in
-            if queries.next() == 1 { return silent ? [] : [response(to: query, flags: 0x8185, addresses: [])] }
+            let number = queries.next()
+            // Silent: both datagrams to the system server go unanswered.
+            if silent, number <= 2 { return [] }
+            if !silent, number == 1 { return [response(to: query, flags: 0x8185, addresses: [])] }
             return [response(to: query)]
         }
         defer { task.cancel() }
-        let answer = try await client(port: server.port).query("example.com", type: .a, server: nil)
+        let answer = try await client(port: server.port, systemTimeout: 0.6)
+            .query("example.com", type: .a, server: nil)
         #expect(answer.server == "localhost")
         #expect(answer.records.count == 1)
-        // The time spent on the first server is not part of the measured duration.
-        #expect(answer.duration < 0.9)
+        #expect(queries.value == (silent ? 3 : 2))
+    }
+
+    @Test func oneLostPacketStaysWithTheSystemServer() async throws {
+        let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
+        let queries = Counter()
+        let task = serveUDP(server.fd) { queries.next() == 1 ? [] : [response(to: $0)] }
+        defer { task.cancel() }
+        let answer = try await client(port: server.port, systemTimeout: 6).query("example.com", type: .a, server: nil)
+        #expect(answer.server == "127.0.0.1")
+        #expect(queries.value == 2)
+    }
+
+    @Test(arguments: ["nas", "printer.local", "nas.fritz.box", "host.home.arpa", "tv.lan", "db.internal"])
+    func privateNamesNeverReachTheFallback(name: String) async throws {
+        let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
+        let queries = Counter()
+        let task = serveUDP(server.fd) { query in
+            queries.next()
+            return [response(to: query, flags: 0x8185, addresses: [])]
+        }
+        defer { task.cancel() }
+        await #expect(throws: NetworkToolError.serverRejected(5)) {
+            _ = try await client(port: server.port).query(name, type: .a, server: nil)
+        }
+        #expect(queries.value == 1)
+    }
+
+    @Test func silentRouterStaysSilentForPrivateAddresses() async throws {
+        let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
+        await #expect(throws: NetworkToolError.timedOut) {
+            _ = try await client(port: server.port, timeout: 0.2).query("192.168.1.9", type: .ptr, server: nil)
+        }
+        let nowhere = DNSClient(port: server.port, timeout: 0.2, fallback: "127.0.0.1") { nil }
+        await #expect(throws: NetworkToolError.noLocalNetwork) {
+            _ = try await nowhere.query("10.0.0.1", type: .ptr, server: nil)
+        }
+        withExtendedLifetime(server.fd) {}
+    }
+
+    @Test func whichNamesArePrivate() throws {
+        for address in ["10.1.2.3", "172.16.0.1", "172.31.0.1", "192.168.0.1", "169.254.1.1", "100.64.0.1",
+                        "fd00::1", "fe80::1", "::1"] {
+            #expect(DNSClient.isPrivateName(try #require(DNSMessage.reverseName(for: address))), "\(address)")
+        }
+        for address in ["8.8.8.8", "172.32.0.1", "192.169.0.1", "2001:4860::8888"] {
+            #expect(!DNSClient.isPrivateName(try #require(DNSMessage.reverseName(for: address))), "\(address)")
+        }
+        #expect(DNSClient.isPrivateName("fritz.box"))
+        #expect(!DNSClient.isPrivateName("plan.example.com"))
+        #expect(!DNSClient.isPrivateName("example.island"))
     }
 
     @Test func anExplicitServerNeverFallsBack() async throws {
@@ -126,7 +180,7 @@ private func client(port: UInt16, timeout: TimeInterval = 2) -> DNSClient {
         task.cancel()
         _ = await task.value
         await #expect(throws: NetworkToolError.timedOut) {
-            _ = try await client(port: server.port, timeout: 0.2).query("a.test", type: .a, server: nil)
+            _ = try await client(port: server.port, timeout: 0.2, systemTimeout: 0.2).query("a.test", type: .a, server: nil)
         }
         withExtendedLifetime(server.fd) {}
     }

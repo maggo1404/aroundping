@@ -34,9 +34,10 @@ enum Resolver {
 
     /// A sanitised host in the form DNS carries it.
     static func hostName(_ host: String) throws(NetworkToolError) -> String {
-        let name = try sanitize(host)
+        // Checked after the mapping, which turns full-width digits into ordinary ones.
+        let name = try IDNA.ascii(sanitize(host))
         guard !isShorthandNumeric(name) else { throw .invalidInput }
-        return try IDNA.ascii(name)
+        return name
     }
 
     /// All addresses of `host`, the one to use first. Ports are zero.

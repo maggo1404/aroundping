@@ -64,12 +64,11 @@ enum UPnPXML {
         }
         let text: String
         switch charset {
-        case "utf-8", "utf8", "us-ascii", "ascii":
-            text = String(decoding: bytes, as: UTF8.self)
-        case "iso-8859-1", "latin1":
+        // The Windows and Latin-9 variants differ only in a few symbols, not in letters that matter here.
+        case "iso-8859-1", "latin1", "iso-8859-15", "windows-1252", "cp1252":
             text = String(String.UnicodeScalarView(bytes.map { Unicode.Scalar($0) }))
         default:
-            return nil
+            text = String(decoding: bytes, as: UTF8.self)
         }
         guard text.range(of: "<!DOCTYPE", options: .caseInsensitive) == nil,
               text.range(of: "<!ENTITY", options: .caseInsensitive) == nil else { return nil }

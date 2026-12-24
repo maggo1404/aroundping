@@ -1,11 +1,21 @@
 import AroundPingCore
 import Foundation
+import Synchronization
 
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
+
+/// Remembers across all tools that the user refused local network access, so that only the first
+/// operation waits for an answer to the permission prompt.
+final class AccessMemory: Sendable {
+    static let shared = AccessMemory()
+    private let value = Mutex(false)
+    var wasDenied: Bool { value.withLock { $0 } }
+    func record(denied: Bool) { value.withLock { $0 = denied } }
+}
 
 /// Tells a refused local network permission apart from a dead host, and names local send failures.
 ///
@@ -33,6 +43,14 @@ struct LocalAccess: Sendable {
     /// How long the user gets to answer the permission prompt.
     var patience: TimeInterval = 15
     var pause: TimeInterval = 1
+    /// The wait once access has been refused before.
+    var deniedPatience: TimeInterval = 2
+    var memory = AccessMemory.shared
+
+    /// Call when `destination` answered: a neighbour that answers proves the permission.
+    func recordAnswer(from destination: IPv4?) {
+        if memory.wasDenied, isAttached(destination) { memory.record(denied: false) }
+    }
 
     func suspects(_ code: Int32, destination: IPv4?) -> Bool {
         LocalNetwork.looksDenied(code, destination: destination, interfaces: interfaces(), isDarwin: isDarwin)
@@ -43,13 +61,19 @@ struct LocalAccess: Sendable {
         let others = await witnesses(for: destination)
         // Without another address to try, a refusal can never be told from a dead host.
         guard !others.isEmpty else { return .reachable }
-        let deadline = Deadline.after(patience)
+        let deadline = Deadline.after(memory.wasDenied ? min(patience, deniedPatience) : patience)
         var refusedBefore = false
         while true {
             try Task.checkCancellation()
-            if !allRefused(others) { return refusedBefore ? .granted : .reachable }
+            if !allRefused(others) {
+                memory.record(denied: false)
+                return refusedBefore ? .granted : .reachable
+            }
             refusedBefore = true
-            if deadline.hasPassed { return .denied }
+            if deadline.hasPassed {
+                memory.record(denied: true)
+                return .denied
+            }
             try await Task.sleep(for: .seconds(pause))
         }
     }

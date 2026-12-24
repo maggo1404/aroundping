@@ -93,6 +93,7 @@ public struct TCPPortScanner: PortScanning {
                             break
                         }
                     }
+                    if result.outcome != .noAnswer { access.recordAnswer(from: address.ipv4) }
                     completed += 1
                     continuation.yield(PortScanProgress(
                         completed: completed, total: targets.count, openPort: openPort, hostResponded: hostResponded))

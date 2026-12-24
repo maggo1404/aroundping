@@ -126,6 +126,16 @@ private final class SendLog: @unchecked Sendable {
     }
 
 
+    @Test(arguments: [EHOSTUNREACH, EHOSTDOWN])
+    func unreachableSleeperAfterRefusedBroadcast(code: Int32) async {
+        let sender = WakeOnLANSender(access: access()) { _, endpoint in
+            endpoint.ipv4 == IPv4("192.168.1.9") ? code : EPERM
+        }
+        await #expect(throws: NetworkToolError.broadcastNotAllowed) {
+            _ = try await sender.wake(mac, subnet: subnet, lastKnownIP: host)
+        }
+    }
+
     @Test func otherSubnetsAreNotOurs() async {
         let log = SendLog()
         let elsewhere = Subnet(containing: IPv4(rawValue: 0x0A00_0000), prefix: 24)
