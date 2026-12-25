@@ -485,24 +485,97 @@ private let loopback = IPv4("127.0.0.1")!
             isConnected: { connected }), timeout: timeout)
     }
 
-    @Test func fallsBackForThePublicAddress() async throws {
-        let probe = probe { url, _ in
-            url.host == "api.ipify.org" ? (200, Data(#"{"ip":"203.0.113.1"}"#.utf8)) : (403, Data())
-        }
-        #expect(try await probe.publicIP() == PublicIPInfo(ip: "203.0.113.1"))
+    /// Answers by host name, like the real services would.
+    private func addresses(_ answers: [String: (Int, String)], hanging: Set<String> = [], connected: Bool = true,
+                           asked: Asked = Asked(), timeout: TimeInterval = 30) -> InternetProbe {
+        probe(fetch: { url, _ in
+            let host = url.host ?? ""
+            asked.add(host)
+            if hanging.contains(host) { try? await Task.sleep(for: .seconds(600)) }
+            return answers[host].map { (status: $0.0, body: Data($0.1.utf8)) }
+        }, connected: connected, timeout: timeout)
+    }
+
+    private final class Asked: Sendable {
+        let hosts = Mutex<[String]>([])
+        func add(_ host: String) { hosts.withLock { $0.append(host) } }
+    }
+
+    private static let v4Trace = (200, "ip=203.0.113.7\nloc=DE\ncolo=FRA\n")
+    private static let v6Trace = (200, "ip=2001:db8::7\nloc=DE\ncolo=FRA\n")
+    private static func meta(_ ip: String) -> (Int, String) {
+        (200, #"{"clientIp":""# + ip + #"","asOrganization":"ISP","asn":64500,"city":"Berlin"}"#)
+    }
+    private static let everything: [String: (Int, String)] = [
+        "1.1.1.1": v4Trace, "2606:4700:4700::1111": v6Trace, "speed.cloudflare.com": meta("2001:0db8:0::7"),
+    ]
+
+    @Test func findsBothVersionsAndThePreferredOne() async throws {
+        let result = try await addresses(Self.everything).publicAddresses()
+        #expect(result.primary == .v6)
+        #expect(result.v4 == PublicIPInfo(ip: "203.0.113.7", countryCode: "DE"))
+        // Same address written differently: the details are combined.
+        #expect(result.v6 == PublicIPInfo(ip: "2001:0db8:0::7", provider: "ISP", asn: 64500, city: "Berlin",
+                                          countryCode: "DE"))
+    }
+
+    @Test func thePreferredAddressWinsWhenTheLookupsDiffer() async throws {
+        var answers = Self.everything
+        answers["speed.cloudflare.com"] = Self.meta("203.0.113.99")
+        let result = try await addresses(answers).publicAddresses()
+        #expect(result.primary == .v4)
+        #expect(result.v4 == PublicIPInfo(ip: "203.0.113.99", provider: "ISP", asn: 64500, city: "Berlin"))
+        #expect(result.v6?.ip == "2001:db8::7")
+    }
+
+    @Test(arguments: [false, true])
+    func aMissingVersionIsNoError(silent: Bool) async throws {
+        var answers = Self.everything
+        answers["2606:4700:4700::1111"] = nil
+        answers["speed.cloudflare.com"] = Self.meta("::ffff:203.0.113.7")
+        let hanging: Set<String> = silent ? ["2606:4700:4700::1111", "api6.ipify.org"] : []
+        let start = ContinuousClock.now
+        let result = try await addresses(answers, hanging: hanging, timeout: silent ? 3 : 30).publicAddresses()
+        #expect(start.duration(to: .now) < .seconds(20))
+        #expect(result.v6 == nil)
+        #expect(result.primary == .v4)
+        // IPv4-mapped is IPv4.
+        #expect(result.v4?.ip == "203.0.113.7" && result.v4?.provider == "ISP")
+    }
+
+    @Test func aSilentServerLeavesTimeForTheFallback() async throws {
+        let asked = Asked()
+        let result = try await addresses(["api4.ipify.org": (200, #"{"ip":"198.51.100.4"}"#)], hanging: ["1.1.1.1"],
+                                         asked: asked, timeout: 10).publicAddresses()
+        #expect(result == PublicAddresses(v4: PublicIPInfo(ip: "198.51.100.4")))
+        #expect(asked.hosts.withLock { $0.contains("api6.ipify.org") && $0.contains("api64.ipify.org") })
+    }
+
+    @Test func answersOfTheWrongVersionDoNotCount() async throws {
+        let answers: [String: (Int, String)] = [
+            "1.1.1.1": Self.v6Trace, "api4.ipify.org": (200, #"{"ip":"1.2.3"}"#),
+            "2606:4700:4700::1111": Self.v4Trace, "api6.ipify.org": (200, #"{"ip":"2001::db8::1"}"#),
+            "api64.ipify.org": (200, #"{"ip":"198.51.100.9"}"#),
+        ]
+        let result = try await addresses(answers).publicAddresses()
+        #expect(result == PublicAddresses(v4: PublicIPInfo(ip: "198.51.100.9"), primary: .v4))
     }
 
     @Test func publicAddressFails() async {
-        await #expect(throws: NetworkToolError.timedOut) { try await probe { _, _ in nil }.publicIP() }
+        await #expect(throws: NetworkToolError.timedOut) { try await addresses([:]).publicAddresses() }
         await #expect(throws: NetworkToolError.serverRejected(500)) {
-            try await probe { _, _ in (500, Data()) }.publicIP()
+            try await addresses(["1.1.1.1": (500, "")]).publicAddresses()
+        }
+        await #expect(throws: NetworkToolError.offline) {
+            try await addresses([:], connected: false).publicAddresses()
         }
     }
 
-    @Test func publicAddressOffline() async {
-        await #expect(throws: NetworkToolError.offline) {
-            try await probe(fetch: { _, _ in nil }, connected: false).publicIP()
-        }
+    @Test func publicAddressLookupCanBeCancelled() async {
+        let probe = addresses([:], hanging: ["1.1.1.1", "2606:4700:4700::1111", "speed.cloudflare.com"], timeout: 600)
+        let task = Task { try await probe.publicAddresses() }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 
     /// A captive portal accepts the connection but cannot answer for 1.1.1.1.

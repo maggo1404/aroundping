@@ -121,7 +121,8 @@ public struct LANScanner: NetworkScanning {
         await store.progress(presenceShare)
 
         if options.identifiesDevices {
-            await identify(network, probes: probes, store: store, limiter: limiter, from: presenceShare)
+            await identify(network, options: options, probes: probes, store: store, limiter: limiter,
+                           from: presenceShare)
         }
         try Task.checkCancellation()
     }
@@ -181,19 +182,31 @@ public struct LANScanner: NetworkScanning {
     }
 
     /// Names first for every host, then the slower port probes, so that a short budget still names devices.
-    private func identify(_ network: NetworkInfo, probes: ScanProbes, store: EvidenceStore, limiter: DiscoveryLimiter,
-                          from: Double) async {
+    /// Names first for every host, then the slower port probes, so that a short budget still names devices.
+    private func identify(_ network: NetworkInfo, options: ScanOptions, probes: ScanProbes, store: EvidenceStore,
+                          limiter: DiscoveryLimiter, from: Double) async {
         // A silent router is still asked: it may answer UDP only.
         var found = await store.addresses.filter { $0 != network.localIP }
         if let router = network.gateway, router != network.localIP, !found.contains(router) { found.insert(router, at: 0) }
         let hosts = found
-        let budget = min(timing.identificationBudget + timing.identificationPerHost * Double(hosts.count),
+        let rounds = Self.rounds(for: options.ports)
+        // A long port list earns more time per host, within the same cap. Devices that answer are done far sooner.
+        let listed = Set(rounds.joined())
+        // Ports remembered as open at one address, so that a closed service is noticed after it left the list.
+        let rechecks = Dictionary(uniqueKeysWithValues: hosts.map { ip in
+            let extra = (options.recheckedPorts[ip] ?? []).subtracting(listed).subtracting([0])
+            return (ip, Array(extra.sorted().prefix(Self.maximumRecheckedPorts)))
+        })
+        let size = Double(Self.roundSize)
+        let shares = Double(hosts.count) * max(1, Double(listed.count) / size)
+            + Double(rechecks.values.reduce(0) { $0 + $1.count }) / size
+        let budget = min(timing.identificationBudget + timing.identificationPerHost * shares,
                          max(timing.identificationCap, timing.identificationBudget))
         let identifier = HostIdentifier(probes: probes, store: store, limiter: limiter,
                                         deadline: ContinuousClock.now + .seconds(budget),
                                         resolver: network.gateway ?? network.dnsServers.lazy.compactMap { IPv4($0) }
                                             .first { $0.isLocalNetworkAddress })
-        let total = max(hosts.count * 2, 1)
+        let total = max(hosts.count * (1 + rounds.count), 1)
         let done = Counter()
         let step: @Sendable () async -> Void = {
             await store.progress(from + (0.98 - from) * Double(done.next()) / Double(total))
@@ -202,9 +215,30 @@ public struct LANScanner: NetworkScanning {
             await identifier.names(ip)
             await step()
         }
-        await discoveryForEach(hosts, width: 24) { ip in
-            await identifier.ports(ip)
-            await step()
+        // One round after the other across all hosts, so that running out of time costs no host all its ports.
+        for (index, round) in rounds.enumerated() {
+            await discoveryForEach(hosts, width: 24) { ip in
+                // Rechecks go with the first round: they are the ones most likely to matter.
+                await identifier.ports(ip, index == 0 ? round + (rechecks[ip] ?? []) : round)
+                if index == 0 { await identifier.web(ip) }
+                await step()
+            }
+        }
+    }
+
+    private static let roundSize = 25
+    static let maximumRecheckedPorts = 100
+
+    /// The user's list in portions, web ports first so that the first round can already read page titles.
+    /// Never empty: web pages found while looking for the host are read even without any listed port.
+    static func rounds(for ports: [UInt16]) -> [[UInt16]] {
+        var seen: Set<UInt16> = [0]
+        let unique = Array(ports.filter { seen.insert($0).inserted }.prefix(PortCatalog.maximumScanPorts))
+        let ordered = unique.filter(webPorts.contains) + unique.filter(PortCatalog.quick.contains).filter { !webPorts.contains($0) }
+            + unique.filter { !webPorts.contains($0) && !PortCatalog.quick.contains($0) }
+        guard !ordered.isEmpty else { return [[]] }
+        return stride(from: 0, to: ordered.count, by: roundSize).map {
+            Array(ordered[$0..<min($0 + roundSize, ordered.count)])
         }
     }
 }

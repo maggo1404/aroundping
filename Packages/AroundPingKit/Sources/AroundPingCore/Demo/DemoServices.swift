@@ -79,7 +79,11 @@ private struct DemoScanner: NetworkScanning {
                     full.httpTitle = nil
                     full.upnp = nil
                 } else {
-                    full.probedPorts = Set(PortCatalog.quick).union(device.openPorts)
+                    // Like a real scan: only the listed ports are tried.
+                    let listed = Set(options.ports.prefix(PortCatalog.maximumScanPorts))
+                        .union((options.recheckedPorts[device.ip] ?? []).sorted().prefix(100))
+                    full.openPorts = device.openPorts.intersection(listed)
+                    full.probedPorts = listed
                 }
                 continuation.yield(.observed(full))
                 continuation.yield(.progress(0.5 + Double(index + 1) / steps))
@@ -202,9 +206,14 @@ private struct DemoSpeedTest: SpeedTesting {
 }
 
 private struct DemoInternet: InternetChecking {
-    func publicIP() async throws -> PublicIPInfo {
+    func publicAddresses() async throws -> PublicAddresses {
         try await pause(0.3)
-        return PublicIPInfo(ip: "203.0.113.42", provider: "Beispielnetz", asn: 64500, city: "Frankfurt am Main", countryCode: "DE")
+        // As with real lookups: only the preferred, dual-stack one comes with provider details.
+        return PublicAddresses(
+            v4: PublicIPInfo(ip: "203.0.113.42", countryCode: "DE"),
+            v6: PublicIPInfo(ip: "2001:db8:4f2a:1c00::42", provider: "Beispielnetz", asn: 64500,
+                             city: "Frankfurt am Main", countryCode: "DE"),
+            primary: .v6)
     }
 
     func checkConnectivity(gateway: IPv4?) -> AsyncStream<ConnectivityCheck> {
