@@ -1,0 +1,115 @@
+name: CI
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+
+jobs:
+  # Cheap Linux checks first, so broken logic never starts a macOS job.
+  kit:
+    runs-on: ubuntu-latest
+    container: swift:6.3-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift test --no-parallel --package-path Packages/AroundPingKit
+  strings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/build_strings.py --check
+      # The app depends on these public endpoints; a change there must not go unnoticed, but must not block a build either.
+      - name: Speed test endpoints
+        continue-on-error: true
+        run: |
+          curl -sS -o /dev/null -w 'down %{http_code} %{size_download} bytes\n' 'https://speed.cloudflare.com/__down?bytes=100000'
+          head -c 4096 /dev/zero | curl -sS -o /dev/null -w 'up %{http_code}\n' -X POST --data-binary @- 'https://speed.cloudflare.com/__up'
+          curl -sS -o /dev/null -w 'meta %{http_code}\n' 'https://speed.cloudflare.com/meta'
+          curl -sS -o /dev/null -w 'trace %{http_code}\n' 'https://1.1.1.1/cdn-cgi/trace'
+
+  ipa:
+    needs: [kit, strings]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install xcodegen
+        env: { HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1 }
+      - run: python3 scripts/build_strings.py && xcodegen generate
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild -project AroundPing.xcodeproj -scheme AroundPing -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 \
+            | tee build.log | grep -E '(error|warning): |BUILD ' || true
+          python3 scripts/annotate.py build.log
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/AroundPing.app build/Payload/
+          (cd build && zip -qry AroundPing.ipa Payload)
+      - name: Check IPA
+        run: |
+          app=build/Payload/AroundPing.app
+          test "$(plutil -extract MinimumOSVersion raw $app/Info.plist)" = 26.0
+          lipo -archs $app/AroundPing | grep -qx arm64
+          test -d $app/de.lproj && test -f $app/Assets.car
+          ls -lh build/AroundPing.ipa $app
+      - uses: actions/upload-artifact@v4
+        with: { name: AroundPing-ipa, path: build/AroundPing.ipa, if-no-files-found: error }
+
+  # Simulator run with demo data. Automatic in a public repository, where macOS runners are free; otherwise with [ui] in the commit message.
+  ui:
+    needs: [kit, strings]
+    if: ${{ !github.event.repository.private || contains(github.event.head_commit.message, '[ui]') }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install xcodegen
+        env: { HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1 }
+      - run: python3 scripts/build_strings.py && xcodegen generate
+      # Darwin sockets behave differently from Linux, so the kit tests also run here.
+      - name: Kit tests on Darwin
+        run: |
+          status=0
+          swift test --no-parallel --package-path Packages/AroundPingKit > kit.log 2>&1 || status=$?
+          grep -E 'error:|✘|skipped|Test run with' kit.log || tail -40 kit.log
+          exit $status
+      - name: UI tests with screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          id=$(xcrun simctl list devices available | grep -E 'iPhone (16|17)( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')
+          set +e
+          xcodebuild test -project AroundPing.xcodeproj -scheme AroundPing -destination "id=$id" \
+            -derivedDataPath build/dd -resultBundlePath build/ui.xcresult CODE_SIGNING_ALLOWED=NO > build.log 2>&1
+          status=$?
+          xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/shots
+          python3 scripts/annotate.py build.log; [ $status -eq 0 ]
+      # Small previews in the log, readable through the API without artifact storage access.
+      - name: Log previews
+        if: always()
+        run: python3 scripts/log_previews.py build/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: build/shots, if-no-files-found: warn }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: ipa
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: AroundPing-ipa }
+      - run: gh release create "$GITHUB_REF_NAME" AroundPing.ipa --generate-notes --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }
