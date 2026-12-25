@@ -545,15 +545,43 @@ private let loopback = IPv4("127.0.0.1")!
 
     @Test func aSilentServerLeavesTimeForTheFallback() async throws {
         let asked = Asked()
-        let result = try await addresses(["api4.ipify.org": (200, #"{"ip":"198.51.100.4"}"#)], hanging: ["1.1.1.1"],
+        let result = try await addresses(["api.ipify.org": (200, #"{"ip":"198.51.100.4"}"#)], hanging: ["1.1.1.1"],
                                          asked: asked, timeout: 10).publicAddresses()
         #expect(result == PublicAddresses(v4: PublicIPInfo(ip: "198.51.100.4")))
         #expect(asked.hosts.withLock { $0.contains("api6.ipify.org") && $0.contains("api64.ipify.org") })
     }
 
+    @Test(arguments: ["203.0.113.99", "198.51.100.1"])
+    func waitsBrieflyForTheProviderDetails(metaAddress: String) async throws {
+        let order = Asked()
+        let probe = probe(fetch: { url, _ in
+            switch url.host {
+            case "www.cloudflare.com": return (200, Data("ip=203.0.113.99\nloc=DE\n".utf8))
+            case "speed.cloudflare.com":
+                // Slower than the hedged trace, faster than the grace period.
+                try? await Task.sleep(for: .seconds(4))
+                order.add("meta")
+                return (200, Data(Self.meta(metaAddress).1.utf8))
+            default: return nil
+            }
+        }, timeout: 12)
+        let result = try await probe.publicAddresses()
+        #expect(result.v4?.ip == "203.0.113.99")
+        #expect(result.v4?.countryCode == "DE" || result.v4?.city == "Berlin")
+        #expect(result.v4?.provider == (metaAddress == "203.0.113.99" ? "ISP" : nil))
+    }
+
+    @Test func doesNotWaitForSilentDetails() async throws {
+        let start = ContinuousClock.now
+        let probe = addresses(["www.cloudflare.com": (200, "ip=203.0.113.99\n")],
+                              hanging: ["speed.cloudflare.com"], timeout: 8)
+        #expect(try await probe.publicAddresses().v4?.ip == "203.0.113.99")
+        #expect(start.duration(to: .now) < .seconds(30))
+    }
+
     @Test func answersOfTheWrongVersionDoNotCount() async throws {
         let answers: [String: (Int, String)] = [
-            "1.1.1.1": Self.v6Trace, "api4.ipify.org": (200, #"{"ip":"1.2.3"}"#),
+            "1.1.1.1": Self.v6Trace, "api.ipify.org": (200, #"{"ip":"1.2.3"}"#),
             "2606:4700:4700::1111": Self.v4Trace, "api6.ipify.org": (200, #"{"ip":"2001::db8::1"}"#),
             "api64.ipify.org": (200, #"{"ip":"198.51.100.9"}"#),
         ]

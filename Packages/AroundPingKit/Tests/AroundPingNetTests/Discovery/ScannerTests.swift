@@ -489,6 +489,21 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         #expect(light.observations[pc]?.probedPorts == [])
     }
 
+    @Test func theStartingHostChangesFromScanToScan() {
+        let hosts = (1...251).map { IPv4(rawValue: 0xC0A8_0100 + $0) }
+        let router = hosts[0]
+        var firstQuarter: Set<IPv4> = []
+        for turn in 1...4 {
+            let order = LANScanner.turned(hosts, router: router, turn: turn)
+            #expect(order.first == router)
+            #expect(order.sorted() == hosts)
+            firstQuarter.formUnion(order.dropFirst().prefix(63))
+        }
+        #expect(firstQuarter.count == 250)
+        #expect(LANScanner.turned([], router: nil, turn: 3).isEmpty)
+        #expect(LANScanner.turned([router], router: router, turn: 3) == [router])
+    }
+
     /// Counts probes instead of seconds: without the budget all of them would be made, loaded machine or not.
     @Test func keepsTheTimeBudget() async throws {
         let probed = Mutex(0)

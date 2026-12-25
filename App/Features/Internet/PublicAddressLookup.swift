@@ -7,6 +7,8 @@ import Observation
     private struct Connection: Equatable {
         var transport: NetworkInfo.Kind?
         var network: NetworkInfo?
+        /// Changes when a VPN goes on or off, which the two above do not show.
+        var interfaces: [String]
     }
 
     let run = ToolRun()
@@ -36,7 +38,8 @@ import Observation
     }
 
     private static func connection(_ info: any NetworkInfoProviding) async -> Connection {
-        Connection(transport: await info.currentTransport(), network: await info.currentNetwork())
+        Connection(transport: await info.currentTransport(), network: await info.currentNetwork(),
+                   interfaces: await info.pathInterfaces())
     }
 
     private func watch(_ info: any NetworkInfoProviding, since start: Connection) {

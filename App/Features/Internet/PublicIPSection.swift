@@ -44,7 +44,7 @@ struct PublicIPSection: View {
             note(Text("Which address iOS uses first could not be determined."))
         }
         if let described, let details {
-            if addresses.v4 != nil && addresses.v6 != nil {
+            if addresses.v4 != nil && addresses.v6 != nil && !details.line.isEmpty {
                 note(Text("These details belong to the \(described.name) address."))
             }
             if let provider = details.provider {

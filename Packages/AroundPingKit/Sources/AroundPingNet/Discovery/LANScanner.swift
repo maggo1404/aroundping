@@ -7,6 +7,8 @@ public struct LANScanner: NetworkScanning {
     private let makeProbes: @Sendable () -> ScanProbes
     private let timing: ScanTiming
     private let memory = DenialMemory()
+    /// Number of identification passes so far.
+    private let turns = Counter()
 
     /// Ports that tell whether a host that ignores ping is there, most common first.
     static let presencePorts: [UInt16] = [80, 443, 62078, 445, 22, 7000, 8080]
@@ -182,13 +184,12 @@ public struct LANScanner: NetworkScanning {
     }
 
     /// Names first for every host, then the slower port probes, so that a short budget still names devices.
-    /// Names first for every host, then the slower port probes, so that a short budget still names devices.
     private func identify(_ network: NetworkInfo, options: ScanOptions, probes: ScanProbes, store: EvidenceStore,
                           limiter: DiscoveryLimiter, from: Double) async {
         // A silent router is still asked: it may answer UDP only.
         var found = await store.addresses.filter { $0 != network.localIP }
         if let router = network.gateway, router != network.localIP, !found.contains(router) { found.insert(router, at: 0) }
-        let hosts = found
+        let hosts = Self.turned(found, router: network.gateway, turn: turns.next())
         let rounds = Self.rounds(for: options.ports)
         // A long port list earns more time per host, within the same cap. Devices that answer are done far sooner.
         let listed = Set(rounds.joined())
@@ -215,7 +216,8 @@ public struct LANScanner: NetworkScanning {
             await identifier.names(ip)
             await step()
         }
-        // One round after the other across all hosts, so that running out of time costs no host all its ports.
+        // One round after the other across all hosts: when time runs out, later ports are dropped before earlier ones.
+        // On a large network even the first round can be cut short, so the starting host changes from scan to scan.
         for (index, round) in rounds.enumerated() {
             await discoveryForEach(hosts, width: 24) { ip in
                 // Rechecks go with the first round: they are the ones most likely to matter.
@@ -224,6 +226,16 @@ public struct LANScanner: NetworkScanning {
                 await step()
             }
         }
+    }
+
+    /// The router stays first; the others start a quarter further on with every scan.
+    static func turned(_ hosts: [IPv4], router: IPv4?, turn: Int) -> [IPv4] {
+        var others = hosts.filter { $0 != router }
+        if !others.isEmpty {
+            let start = turn % 4 * ((others.count + 3) / 4) % others.count
+            others = Array(others[start...] + others[..<start])
+        }
+        return hosts.filter { $0 == router } + others
     }
 
     private static let roundSize = 25

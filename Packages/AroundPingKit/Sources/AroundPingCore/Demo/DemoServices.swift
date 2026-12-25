@@ -46,6 +46,7 @@ private struct DemoNetworkInfo: NetworkInfoProviding {
         AsyncStream { $0.yield(DemoHome.network) }
     }
     func currentTransport() async -> NetworkInfo.Kind? { .wifi }
+    func pathInterfaces() async -> [String] { [DemoHome.network.interface] }
 }
 
 private actor DemoScanCounter {

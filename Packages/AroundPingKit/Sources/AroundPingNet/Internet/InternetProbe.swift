@@ -42,6 +42,8 @@ public struct InternetProbe: InternetChecking {
     private struct Source: Sendable {
         var url: String
         var parse: @Sendable (Data) -> CloudflareMeta.Info?
+        /// Names the provider, which is worth a short wait when another source answers first.
+        var hasDetails = false
 
         static func trace(_ url: String) -> Source { Source(url: url) { CloudflareMeta.parse(trace: $0) } }
         static func json(_ url: String) -> Source { Source(url: url) { CloudflareMeta.parse(json: $0) } }
@@ -56,14 +58,15 @@ public struct InternetProbe: InternetChecking {
 
     // Literal addresses and single-stack names can only be reached over one version.
     private static let v4Sources: [Source] = [
-        .trace("https://1.1.1.1/cdn-cgi/trace"), .json("https://api4.ipify.org?format=json"),
+        .trace("https://1.1.1.1/cdn-cgi/trace"), .json("https://api.ipify.org?format=json"),
     ]
     private static let v6Sources: [Source] = [
         .trace("https://[2606:4700:4700::1111]/cdn-cgi/trace"), .json("https://api6.ipify.org?format=json"),
     ]
     /// Reachable both ways, so the address the server sees shows which version iOS prefers.
     private static let dualSources: [Source] = [
-        .json("https://speed.cloudflare.com/meta"), .trace("https://www.cloudflare.com/cdn-cgi/trace"),
+        Source(url: "https://speed.cloudflare.com/meta", parse: { CloudflareMeta.parse(json: $0) }, hasDetails: true),
+        .trace("https://www.cloudflare.com/cdn-cgi/trace"),
         .json("https://api64.ipify.org?format=json"),
     ]
 
@@ -95,9 +98,10 @@ public struct InternetProbe: InternetChecking {
     }
 
     private enum Step: Sendable {
-        case answer(Lookup)
+        case answer(Lookup, hasDetails: Bool)
         /// The last server is taking long: ask the next one as well.
         case hedge
+        /// Time is up, for everything or for waiting on the details.
         case expired
     }
 
@@ -108,38 +112,53 @@ public struct InternetProbe: InternetChecking {
         await withTaskGroup(of: Step.self) { group in
             var waiting = sources[...]
             var running = 0
+            var detailsPending = false
             var rejected: Int?
+            var found = Lookup()
+            func expire(after seconds: TimeInterval) {
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    return .expired
+                }
+            }
             func askNext() {
-                guard let source = waiting.popFirst() else { return }
+                guard found.info == nil, let source = waiting.popFirst() else { return }
                 running += 1
-                group.addTask { .answer(await ask(source, only: wanted)) }
+                detailsPending = detailsPending || source.hasDetails
+                group.addTask { .answer(await ask(source, only: wanted), hasDetails: source.hasDetails) }
                 guard !waiting.isEmpty else { return }
                 group.addTask {
                     try? await Task.sleep(for: .seconds(timeout * 0.3))
                     return .hedge
                 }
             }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(timeout))
-                return .expired
-            }
+            expire(after: timeout)
             askNext()
-            var found = Lookup()
             steps: while let step = await group.next() {
                 switch step {
                 case .expired:
                     break steps
                 case .hedge:
                     askNext()
-                case .answer(let lookup):
+                case .answer(let lookup, let hasDetails):
                     running -= 1
+                    if hasDetails { detailsPending = false }
                     rejected = rejected ?? lookup.rejected
-                    if lookup.info != nil {
+                    if let first = found.info {
+                        // Only the details of the very same address may be taken over.
+                        if hasDetails, var details = lookup.info, Self.sameAddress(details.ip, first.ip) {
+                            details.ip = first.ip
+                            details.countryCode = details.countryCode ?? first.countryCode
+                            found.info = details
+                        }
+                    } else if lookup.info != nil {
                         found = lookup
-                        break steps
+                        if !hasDetails, detailsPending { expire(after: timeout * 0.25) }
+                    } else {
+                        askNext()
+                        if running == 0 { break steps }
                     }
-                    askNext()
-                    if running == 0 { break steps }
+                    if found.info != nil, !detailsPending { break steps }
                 }
             }
             group.cancelAll()
