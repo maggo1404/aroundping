@@ -111,5 +111,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: AroundPing-ipa }
-      - run: gh release create "$GITHUB_REF_NAME" AroundPing.ipa --generate-notes --repo "$GITHUB_REPOSITORY"
-        env: { GH_TOKEN: "${{ github.token }}" }
+      # A release published on the website creates the tag, so it already exists when this runs.
+      - run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" AroundPing.ipa --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" AroundPing.ipa --generate-notes --verify-tag
+          fi
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
