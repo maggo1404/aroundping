@@ -174,7 +174,8 @@ private final class PortLog: @unchecked Sendable {
     @Test func nameErrorAndEmptyAnswer() async throws {
         let server = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
         let task = serveUDP(server.fd) { query in
-            let missing = query.contains(UInt8(ascii: "x"))
+            // Only the first label: the random id in front of it can contain any byte.
+            let missing = query[12..<14].elementsEqual([1, UInt8(ascii: "x")])
             return [response(to: query, flags: missing ? 0x8183 : 0x8180, addresses: [])]
         }
         defer { task.cancel() }
