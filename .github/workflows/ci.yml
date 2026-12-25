@@ -1,13 +1,15 @@
 name: CI
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     tags: ["v*"]
     paths-ignore: ["**.md"]
+  # No path filter here: a required check that never starts would block the merge for good.
+  pull_request:
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 
@@ -47,9 +49,15 @@ jobs:
       - name: Build unsigned app
         run: |
           set -o pipefail
+          # A release build carries the version of its tag; stores compare the two.
+          version=()
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::Tag must look like v1.2.3"; exit 1; }
+            version=(MARKETING_VERSION="${GITHUB_REF_NAME#v}")
+          fi
           xcodebuild -project AroundPing.xcodeproj -scheme AroundPing -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 \
+            "${version[@]}" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 \
             | tee build.log | grep -E '(error|warning): |BUILD ' || true
           python3 scripts/annotate.py build.log
       - name: Package IPA
@@ -61,6 +69,7 @@ jobs:
         run: |
           app=build/Payload/AroundPing.app
           test "$(plutil -extract MinimumOSVersion raw $app/Info.plist)" = 26.0
+          [ "$GITHUB_REF_TYPE" != tag ] || test "v$(plutil -extract CFBundleShortVersionString raw $app/Info.plist)" = "$GITHUB_REF_NAME"
           lipo -archs $app/AroundPing | grep -qx arm64
           test -d $app/de.lproj && test -f $app/Assets.car
           ls -lh build/AroundPing.ipa $app
@@ -103,6 +112,24 @@ jobs:
         if: always()
         with: { name: screenshots, path: build/shots, if-no-files-found: warn }
 
+  # The one check that main requires. Skipped jobs count as passed on GitHub, so the results are compared here.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [kit, strings, ipa, ui]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "kit=$KIT strings=$STRINGS ipa=$IPA ui=$UI"
+          [ "$KIT $STRINGS $IPA" = "success success success" ]
+          [ "$UI" = success ] || { [ "$UI" = skipped ] && [ "$PRIVATE" = true ]; }
+        env:
+          KIT: ${{ needs.kit.result }}
+          STRINGS: ${{ needs.strings.result }}
+          IPA: ${{ needs.ipa.result }}
+          UI: ${{ needs.ui.result }}
+          PRIVATE: ${{ github.event.repository.private }}
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: ipa
@@ -119,3 +146,8 @@ jobs:
             gh release create "$GITHUB_REF_NAME" AroundPing.ipa --generate-notes --verify-tag
           fi
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+
+  source:
+    needs: release
+    permissions: { contents: write }
+    uses: ./.github/workflows/source.yml

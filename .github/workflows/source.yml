@@ -1,0 +1,39 @@
+name: Source
+# Publishes the AltStore source as apps.json on the branch "altstore".
+on:
+  workflow_call:
+  workflow_dispatch:
+  release:
+    types: [edited, deleted]
+  push:
+    branches: [main]
+    paths: ["altstore/**", scripts/finish_source.py, .github/workflows/source.yml]
+concurrency:
+  group: source
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main, persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Generate apps.json
+        run: |
+          pip install --quiet requests==2.32.5
+          pip install --quiet --no-deps --require-hashes -r altstore/requirements.txt
+          altgen -c altstore/altgen.toml -o apps.json -v
+          python3 scripts/finish_source.py apps.json
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - name: Publish
+        run: |
+          mkdir site && cp apps.json site/ && cd site
+          git init --quiet --initial-branch altstore
+          git add apps.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit --quiet -m "Update source"
+          git push --quiet --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" altstore
+        env: { GH_TOKEN: "${{ github.token }}" }
