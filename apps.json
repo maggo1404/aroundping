@@ -1,0 +1,38 @@
+{
+  "name": "AroundPing",
+  "subtitle": "Netzwerk-Scanner für iPhone",
+  "description": "",
+  "iconURL": "https://raw.githubusercontent.com/maggo1404/aroundping/main/App/Resources/Assets.xcassets/AppIcon.appiconset/icon.png",
+  "website": "https://github.com/maggo1404/aroundping",
+  "tintColor": "#08756E",
+  "apps": [
+    {
+      "name": "AroundPing",
+      "bundleIdentifier": "info.aroundping.app",
+      "developerName": "maggo1404",
+      "subtitle": "Netzwerk-Scanner für iPhone",
+      "localizedDescription": "Findet und benennt Geräte im WLAN. Mit Ping, Traceroute, Portscan, DNS, Wake-on-LAN, Speedtest, Verbindungsdiagnose und Sicherheitsprüfung. Deutsch und Englisch, alle Daten bleiben auf dem Gerät.",
+      "iconURL": "https://raw.githubusercontent.com/maggo1404/aroundping/main/App/Resources/Assets.xcassets/AppIcon.appiconset/icon.png",
+      "tintColor": "#08756E",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-25T08:36:28Z",
+          "localizedDescription": "## What's Changed\r\n* AroundPing 1.0.0: Netzwerk-Scanner für iPhone by @maggo1404 in https://github.com/maggo1404/aroundping/pull/1\r\n\r\n## New Contributors\r\n* @maggo1404 made their first contribution in https://github.com/maggo1404/aroundping/pull/1\r\n\r\n**Full Changelog**: https://github.com/maggo1404/aroundping/commits/v1.0.0",
+          "downloadURL": "https://github.com/maggo1404/aroundping/releases/download/v1.0.0/AroundPing.ipa",
+          "size": 2334219,
+          "buildVersion": "14",
+          "minOSVersion": "26.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "AroundPing looks for the devices on your network and checks their connections."
+        }
+      }
+    }
+  ],
+  "news": []
+}
