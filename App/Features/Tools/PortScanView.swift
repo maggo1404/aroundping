@@ -19,9 +19,10 @@ struct PortScanView: View {
     @Environment(AppModel.self) private var model
     @State private var host: String
     @State private var preset = Preset.quick
-    @State private var range = "1-1024"
+    @AppStorage(AppSettings.customPortRange) private var range = AppSettings.defaultCustomPortRange
+    @AppStorage(AppSettings.scanPorts) private var storedPorts = AppSettings.defaultScanPorts
     /// Parsed once per edit; large ranges are too slow to expand on every redraw.
-    @State private var customPorts = PortCatalog.parse("1-1024")
+    @State private var customPorts: [UInt16]?
     @State private var openPorts: [UInt16] = []
     @State private var progress: PortScanProgress?
     @State private var target = ""
@@ -53,6 +54,15 @@ struct PortScanView: View {
                     }
                 } else if let ports {
                     LabeledContent("Number of Ports", explained: ports.count.formatted())
+                    if preset == .quick {
+                        if ports.isEmpty {
+                            Label("Your port list is empty. Add at least one port for the Quick scan.",
+                                  systemImage: "exclamationmark.circle")
+                                .font(.footnote)
+                        }
+                        NavigationLink("Edit Port List") { PortListView() }
+                            .disabled(run.isRunning)
+                    }
                 }
             } footer: {
                 Text("Only scan devices and networks that are yours or that you may test.").foregroundStyle(Color.explanatory)
@@ -99,11 +109,11 @@ struct PortScanView: View {
         }
         .safeAreaBar(edge: .bottom) {
             PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: run.isRunning,
-                             isDisabled: trimmedHost.isEmpty || ports == nil, identifier: "tool.action") {
+                             isDisabled: trimmedHost.isEmpty || ports?.isEmpty != false, identifier: "tool.action") {
                 if run.isRunning { run.stop() } else { start() }
             }
         }
-        .onChange(of: range) { customPorts = PortCatalog.parse(range).flatMap { $0.isEmpty ? nil : $0 } }
+        .onChange(of: range, initial: true) { customPorts = PortCatalog.parse(range).flatMap { $0.isEmpty ? nil : $0 } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             run.stop()
         }
@@ -112,7 +122,7 @@ struct PortScanView: View {
 
     private var ports: [UInt16]? {
         switch preset {
-        case .quick: PortCatalog.quick
+        case .quick: AppSettings.ports(fromStored: storedPorts)
         case .common: PortCatalog.common
         case .custom: customPorts
         }
@@ -132,7 +142,7 @@ struct PortScanView: View {
 
     private func start() {
         let host = trimmedHost
-        guard !host.isEmpty, let ports else { return }
+        guard !host.isEmpty, let ports, !ports.isEmpty else { return }
         let scanner = model.services.portScanner
         openPorts = []
         progress = nil

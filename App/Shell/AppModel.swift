@@ -43,6 +43,10 @@ final class AppModel {
     var openSheets = 0
     var selectedTab: AppTab = .devices
 
+    var scanPorts: [UInt16] {
+        AppSettings.ports(fromStored: defaults.string(forKey: AppSettings.scanPorts) ?? AppSettings.defaultScanPorts)
+    }
+
     var isScanning: Bool {
         if case .scanning = scanState { true } else { false }
     }
@@ -215,7 +219,10 @@ final class AppModel {
             rememberedIDs = Set(devices.map(\.id))
             var seen: Set<IPv4> = []
             var answered = false
-            for try await event in services.scanner.scan(network, options: ScanOptions()) {
+            // Also retries what was open before, so a closed service disappears after its port left the list.
+            let recorded = Dictionary(devices.map { ($0.ip, $0.observation.openPorts) }) { $0.union($1) }
+            let options = ScanOptions(ports: scanPorts, recheckedPorts: recorded.filter { !$0.value.isEmpty })
+            for try await event in services.scanner.scan(network, options: options) {
                 guard generation == scanGeneration else { return }
                 switch event {
                 case .progress(let value):

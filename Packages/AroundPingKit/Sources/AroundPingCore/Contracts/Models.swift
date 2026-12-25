@@ -280,6 +280,20 @@ public struct PublicIPInfo: Hashable, Sendable, Codable {
     }
 }
 
+/// What servers see of this connection, looked up separately for both versions of the internet protocol.
+public struct PublicAddresses: Hashable, Sendable {
+    public enum Version: String, Sendable, CaseIterable { case v4, v6 }
+    /// nil = no server could be reached over this version.
+    public var v4: PublicIPInfo?
+    public var v6: PublicIPInfo?
+    /// The version iOS really used for a server that offers both; nil when that lookup failed.
+    public var primary: Version?
+    public init(v4: PublicIPInfo? = nil, v6: PublicIPInfo? = nil, primary: Version? = nil) {
+        self.v4 = v4; self.v6 = v6; self.primary = primary
+    }
+    public subscript(version: Version) -> PublicIPInfo? { version == .v4 ? v4 : v6 }
+}
+
 /// Reachability of one step between the phone and the internet, used to locate an outage.
 public struct ConnectivityCheck: Hashable, Sendable, Identifiable {
     public enum Target: String, Sendable, CaseIterable { case gateway, dns, internet, cloudflare, google, apple, github }

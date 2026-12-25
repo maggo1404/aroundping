@@ -20,6 +20,32 @@ public enum PortCatalog {
     /// `quick` plus every port the security assessment rates.
     public static let security: [UInt16] = SecurityAssessor.ratedPorts.union(quick).sorted()
 
+    /// Every port the security assessment rates, plus `ports`: for checks that follow the user's own list.
+    public static func security(including ports: [UInt16]) -> [UInt16] {
+        SecurityAssessor.ratedPorts.union(ports.filter { $0 > 0 }).sorted()
+    }
+
+    /// Longest list a scan probes on every device; longer lists are cut.
+    public static let maximumScanPorts = 200
+
+    /// The inverse of `parse`: "22, 80, 8000-8100". Empty for an empty list.
+    public static func text(for ports: some Collection<UInt16>) -> String {
+        let sorted = Set(ports).subtracting([0]).sorted()
+        var items: [String] = []
+        var start = 0
+        while start < sorted.count {
+            var end = start
+            while end + 1 < sorted.count, sorted[end + 1] == sorted[end] + 1 { end += 1 }
+            if end - start >= 2 {
+                items.append("\(sorted[start])-\(sorted[end])")
+            } else {
+                items += sorted[start...end].map(String.init)
+            }
+            start = end + 1
+        }
+        return items.joined(separator: ", ")
+    }
+
     /// Parses lists such as "22,80,8000-8100". Returns sorted unique ports, nil on any error.
     public static func parse(_ text: String) -> [UInt16]? {
         let items = text.split(separator: ",", omittingEmptySubsequences: false)

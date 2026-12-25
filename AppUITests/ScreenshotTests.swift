@@ -24,6 +24,13 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(element("diagnosis.verdict", in: app).waitForExistence(timeout: 20), "Diagnosis has no verdict")
         reach("diagnosis.verdict", in: app)
         keep(app, "light-internet-diagnosis")
+
+        reach("publicIP.load", in: app).tap()
+        XCTAssertTrue(element("publicIP.v6", in: app).waitForExistence(timeout: 20), "No public addresses")
+        let primary = reach("publicIP.v6", in: app)
+        XCTAssertTrue(primary.label.contains("Used First"), "The primary address is not marked: \(primary.label)")
+        XCTAssertTrue(element("publicIP.v4", in: app).exists, "No IPv4 row")
+        keep(app, "light-internet-addresses")
         audit(app, screen: "internet")
 
         // The chart needs a second result.
@@ -66,6 +73,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "No settings")
         keep(app, "light-settings")
         audit(app, screen: "settings")
+
+        editPortList(app)
     }
 
     @MainActor func testTools() {
@@ -99,6 +108,31 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Result"].waitForExistence(timeout: 5), "No subnet result")
         keep(app, "light-tools-subnet")
         audit(app, screen: "subnet calculator")
+    }
+
+    /// Adds a port, removes one by swipe and resets, starting from the settings sheet.
+    @MainActor private func editPortList(_ app: XCUIApplication) {
+        element("settings.ports", in: app).tap()
+        let field = element("ports.input", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "No port list")
+        keep(app, "light-ports")
+        audit(app, screen: "ports")
+        field.tap()
+        field.typeText("8443\n")
+        XCTAssertTrue(app.staticTexts["26 of 200 ports"].waitForExistence(timeout: 5), "The port was not added")
+
+        element("port.21", in: app).swipeLeft()
+        // A full swipe deletes right away.
+        let delete = app.buttons["Delete"].firstMatch
+        if delete.waitForExistence(timeout: 2) { delete.tap() }
+        XCTAssertTrue(app.staticTexts["25 of 200 ports"].waitForExistence(timeout: 5), "The port was not removed")
+
+        let reset = reach("ports.reset", in: app)
+        reset.tap()
+        app.buttons["Reset"].firstMatch.tap()
+        // Disabled means the list is the default again. Swiping back up would drag the sheet closed.
+        let isDefault = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: reset)
+        XCTAssertEqual(XCTWaiter.wait(for: [isDefault], timeout: 5), .completed, "The list was not reset")
     }
 
     /// The screens the flows above do not pass.
@@ -171,6 +205,14 @@ final class ScreenshotTests: XCTestCase {
         runSecurityCheck(app)
         keep(app, "german-security-result")
         audit(app, screen: "German security")
+
+        open(tab: 0, in: app)
+        element("settings-button", in: app).tap()
+        let ports = element("settings.ports", in: app)
+        XCTAssertTrue(ports.waitForExistence(timeout: 5))
+        ports.tap()
+        XCTAssertTrue(element("ports.input", in: app).waitForExistence(timeout: 5), "No port list")
+        keep(app, "german-ports")
     }
 
     /// Screenshots at a large text size, and proof that text follows the setting.
