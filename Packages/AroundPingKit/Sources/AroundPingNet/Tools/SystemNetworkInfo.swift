@@ -69,7 +69,10 @@ public struct SystemNetworkInfo: NetworkInfoProviding {
         #if canImport(Network)
         // The path, not getifaddrs: iOS keeps utun interfaces of its own that exist without any VPN.
         guard let path = await Self.currentPath(), path.status == .satisfied else { return [] }
-        return path.availableInterfaces.map(\.name)
+        // Behind the first one, only tunnels matter: mobile data on standby next to Wi-Fi is no change.
+        return path.availableInterfaces.enumerated()
+            .filter { $0.offset == 0 || $0.element.type == .other }
+            .map(\.element.name)
         #else
         return Self.activeNames(InterfaceAddress.all(), preferred: Self.linuxHints().preferred)
         #endif
@@ -80,7 +83,11 @@ public struct SystemNetworkInfo: NetworkInfoProviding {
         guard LocalNetwork.hasConnection(interfaces) else { return [] }
         let up = Set(interfaces.filter { $0.isUp && !$0.isLoopback }.map(\.name))
         var seen: Set<String> = []
-        return (preferred.filter(up.contains) + up.sorted()).filter { seen.insert($0).inserted }
+        let ordered = (preferred.filter(up.contains) + up.sorted()).filter { seen.insert($0).inserted }
+        // As on iOS: the one in use, then tunnels only, so that a standby link coming or going changes nothing.
+        let tunnels = Set(interfaces.filter { $0.isPointToPoint || $0.name.hasPrefix("tun") || $0.name.hasPrefix("wg") }
+            .map(\.name))
+        return ordered.enumerated().filter { $0.offset == 0 || tunnels.contains($0.element) }.map(\.element)
     }
 
     /// The local network among all interface addresses; nil when there is none.

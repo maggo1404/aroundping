@@ -50,8 +50,9 @@ public protocol NetworkInfoProviding: Sendable {
     func changes() -> AsyncStream<NetworkInfo?>
     /// Transport carrying internet traffic, also when it is cellular; nil when offline.
     func currentTransport() async -> NetworkInfo.Kind?
-    /// Names of the interfaces the current path uses, in the system's order of preference. Changes when a VPN
-    /// is switched on or off, which neither the transport nor the local network shows. Empty when offline.
+    /// The path's preferred interface, followed by its tunnel interfaces. Changes when a VPN is switched on or off,
+    /// which neither the transport nor the local network shows, but not when a standby link such as mobile data
+    /// next to Wi-Fi comes or goes. Empty when offline.
     func pathInterfaces() async -> [String]
 }
 

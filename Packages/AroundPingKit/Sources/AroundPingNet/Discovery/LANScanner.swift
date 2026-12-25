@@ -7,8 +7,8 @@ public struct LANScanner: NetworkScanning {
     private let makeProbes: @Sendable () -> ScanProbes
     private let timing: ScanTiming
     private let memory = DenialMemory()
-    /// Number of identification passes so far.
-    private let turns = Counter()
+    /// Advances with every identification pass. Starts anywhere, as most app launches see only one scan.
+    private let turns = Counter(startingAt: Int.random(in: 0..<4))
 
     /// Ports that tell whether a host that ignores ping is there, most common first.
     static let presencePorts: [UInt16] = [80, 443, 62078, 445, 22, 7000, 8080]
@@ -268,7 +268,8 @@ private final class AliveSet: Sendable {
 }
 
 private final class Counter: Sendable {
-    private let value = Mutex(0)
+    private let value: Mutex<Int>
+    init(startingAt start: Int = 0) { value = Mutex(start) }
     func next() -> Int {
         value.withLock {
             $0 += 1

@@ -156,7 +156,8 @@ private final class SendLog: @unchecked Sendable {
             interface("lo", loopback: true, ip: "127.0.0.1"), interface("eth0", ip: "192.168.1.2"),
             interface("tun0", ip: "10.8.0.2"), interface("tun0", ip: nil), interface("eth1", up: false, ip: nil),
         ]
-        #expect(SystemNetworkInfo.activeNames(list, preferred: ["tun0", "gone0"]) == ["tun0", "eth0"])
+        #expect(SystemNetworkInfo.activeNames(list, preferred: ["tun0", "gone0"]) == ["tun0"])
+        #expect(SystemNetworkInfo.activeNames(list, preferred: ["eth0"]) == ["eth0", "tun0"])
         #expect(SystemNetworkInfo.activeNames([list[0]], preferred: []) == [])
     }
 }
