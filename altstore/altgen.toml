@@ -1,0 +1,25 @@
+# Input for AltGen; scripts/finish_source.py adds what only the IPAs know.
+[github]
+repo = "maggo1404/aroundping"
+
+[source]
+name = "AroundPing"
+subtitle = "Netzwerk-Scanner für iPhone"
+icon_url = "https://raw.githubusercontent.com/maggo1404/aroundping/main/App/Resources/Assets.xcassets/AppIcon.appiconset/icon.png"
+website = "https://github.com/maggo1404/aroundping"
+tint_color = "#08756E"
+
+[app]
+name = "AroundPing"
+bundle_identifier = "info.aroundping.app"
+developer_name = "maggo1404"
+subtitle = "Netzwerk-Scanner für iPhone"
+description = "Findet und benennt Geräte im WLAN. Mit Ping, Traceroute, Portscan, DNS, Wake-on-LAN, Speedtest, Verbindungsdiagnose und Sicherheitsprüfung. Deutsch und Englisch, alle Daten bleiben auf dem Gerät."
+category = "utilities"
+
+[versions]
+# All versions, so that older iOS versions still find one that fits.
+max_versions = 0
+
+[news]
+enabled = false
