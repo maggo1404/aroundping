@@ -75,12 +75,12 @@ struct HostIdentifier: Sendable {
     }
 
     /// What do you serve?
-    func ports(_ ip: IPv4) async {
+    func ports(_ ip: IPv4, _ ports: [UInt16]) async {
         let known = await store.observation(ip)?.openPorts ?? []
         typealias Probe = (port: UInt16, outcome: TCPProbe.Outcome)
-        // Published in one go, so that 25 ports do not mean 25 updates.
+        // Published in one go, so that a round does not mean an update per port.
         let results = await withTaskGroup(of: Probe?.self) { group in
-            for port in PortCatalog.quick where !known.contains(port) {
+            for port in ports where !known.contains(port) {
                 group.addTask {
                     let probes = probes
                     guard let outcome = await bounded({ await probes.tcp(ip, port, 0.6) }), !Task.isCancelled
@@ -93,10 +93,9 @@ struct HostIdentifier: Sendable {
             }
         }
         await store.probed(ip, results)
-        await web(ip)
     }
 
-    private func web(_ ip: IPv4) async {
+    func web(_ ip: IPv4) async {
         let open = await store.observation(ip)?.openPorts ?? []
         // Only known web ports: sending a request to a raw printing port would print it.
         for port in LANScanner.webPorts.filter(open.contains).prefix(2) {

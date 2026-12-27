@@ -35,11 +35,13 @@ public struct SystemNetworkInfo: NetworkInfoProviding {
                     continuation.yield(info)
                 }
                 #else
-                var last: NetworkInfo??
+                var last: (info: NetworkInfo?, interfaces: [String])?
                 while !Task.isCancelled {
                     let info = await currentNetwork()
-                    if last != .some(info) {
-                        last = .some(info)
+                    // A VPN changes the interfaces only, and consumers must still hear of it.
+                    let interfaces = await pathInterfaces()
+                    if last.map({ $0.info != info || $0.interfaces != interfaces }) ?? true {
+                        last = (info, interfaces)
                         continuation.yield(info)
                     }
                     try? await Task.sleep(for: .seconds(5))
@@ -61,6 +63,31 @@ public struct SystemNetworkInfo: NetworkInfoProviding {
         #else
         return await currentNetwork()?.kind
         #endif
+    }
+
+    public func pathInterfaces() async -> [String] {
+        #if canImport(Network)
+        // The path, not getifaddrs: iOS keeps utun interfaces of its own that exist without any VPN.
+        guard let path = await Self.currentPath(), path.status == .satisfied else { return [] }
+        // Behind the first one, only tunnels matter: mobile data on standby next to Wi-Fi is no change.
+        return path.availableInterfaces.enumerated()
+            .filter { $0.offset == 0 || $0.element.type == .other }
+            .map(\.element.name)
+        #else
+        return Self.activeNames(InterfaceAddress.all(), preferred: Self.linuxHints().preferred)
+        #endif
+    }
+
+    /// Stand-in for the path where there is no `Network` framework: the default route's interface first.
+    static func activeNames(_ interfaces: [InterfaceAddress], preferred: [String]) -> [String] {
+        guard LocalNetwork.hasConnection(interfaces) else { return [] }
+        let up = Set(interfaces.filter { $0.isUp && !$0.isLoopback }.map(\.name))
+        var seen: Set<String> = []
+        let ordered = (preferred.filter(up.contains) + up.sorted()).filter { seen.insert($0).inserted }
+        // As on iOS: the one in use, then tunnels only, so that a standby link coming or going changes nothing.
+        let tunnels = Set(interfaces.filter { $0.isPointToPoint || $0.name.hasPrefix("tun") || $0.name.hasPrefix("wg") }
+            .map(\.name))
+        return ordered.enumerated().filter { $0.offset == 0 || tunnels.contains($0.element) }.map(\.element)
     }
 
     /// The local network among all interface addresses; nil when there is none.

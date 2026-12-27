@@ -14,6 +14,26 @@ private func device(_ o: DeviceObservation, type: DeviceType = .generic, isKnown
 }
 
 @Suite struct CatalogTests {
+    @Test func writesPortListsThatParseBack() {
+        #expect(PortCatalog.text(for: [8001, 22, 80, 8000, 8002, 80, 0]) == "22, 80, 8000-8002")
+        #expect(PortCatalog.text(for: [1, 2]) == "1, 2")
+        #expect(PortCatalog.text(for: [65533, 65534, 65535]) == "65533-65535")
+        #expect(PortCatalog.text(for: [UInt16]()) == "")
+        let lists: [[UInt16]] = [PortCatalog.quick, PortCatalog.common, PortCatalog.security, [1, 65535]]
+        for list in lists {
+            #expect(PortCatalog.parse(PortCatalog.text(for: list)) == list.sorted())
+        }
+    }
+
+    @Test func securityListFollowsTheUsersPorts() {
+        let own = PortCatalog.security(including: [4711, 4711, 23, 0])
+        #expect(own == Set(own).sorted())
+        #expect(own.contains(4711) && own.contains(23) && !own.contains(0))
+        #expect(!own.contains(32400))
+        #expect(Set(PortCatalog.security(including: PortCatalog.quick)) == Set(PortCatalog.security))
+        #expect(PortCatalog.maximumScanPorts == 200)
+    }
+
     @Test func parsesPortLists() {
         #expect(PortCatalog.parse("22,80,8000-8002") == [22, 80, 8000, 8001, 8002])
         #expect(PortCatalog.parse(" 80 , 22 - 23,80") == [22, 23, 80])

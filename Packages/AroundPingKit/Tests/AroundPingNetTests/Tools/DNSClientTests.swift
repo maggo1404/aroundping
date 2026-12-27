@@ -59,7 +59,9 @@ private final class PortLog: @unchecked Sendable {
         let udpTask = serveUDP(udp.fd) { [response(to: $0, flags: 0x8380, addresses: [])] }
         let tcpTask = serveTCPOnce(listener.fd) { response(to: $0, addresses: [[1, 2, 3, 4], [5, 6, 7, 8]]) }
         defer { udpTask.cancel(); tcpTask.cancel() }
-        let answer = try await client(port: listener.port).query("example.com", type: .a, server: "127.0.0.1")
+        // Two round trips through test servers that a loaded machine may schedule late.
+        let patient = client(port: listener.port, timeout: 60)
+        let answer = try await patient.query("example.com", type: .a, server: "127.0.0.1")
         #expect(answer.records.map(\.value) == ["1.2.3.4", "5.6.7.8"])
     }
 

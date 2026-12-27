@@ -24,12 +24,18 @@ public enum ScanEvent: Sendable, Hashable {
 }
 
 public struct ScanOptions: Sendable, Hashable {
-    /// Also probe `quickPorts` and web pages to identify devices better.
+    /// Also probe `ports` and web pages to identify devices better.
     public var identifiesDevices: Bool
+    /// TCP ports probed on every device that answers; the user can edit this list.
+    public var ports: [UInt16]
+    /// Ports recorded as open earlier, probed again at that address so that a closed service disappears
+    /// even after its port left `ports`.
+    public var recheckedPorts: [IPv4: Set<UInt16>]
     /// Larger subnets are cut to this many addresses around the phone's own address.
     public var maximumHosts: Int
-    public init(identifiesDevices: Bool = true, maximumHosts: Int = 1024) {
-        self.identifiesDevices = identifiesDevices; self.maximumHosts = maximumHosts
+    public init(identifiesDevices: Bool = true, ports: [UInt16] = PortCatalog.quick,
+                recheckedPorts: [IPv4: Set<UInt16>] = [:], maximumHosts: Int = 1024) {
+        self.identifiesDevices = identifiesDevices; self.ports = ports; self.recheckedPorts = recheckedPorts; self.maximumHosts = maximumHosts
     }
     /// Short background scan: presence only.
     public static let presenceOnly = ScanOptions(identifiesDevices: false, maximumHosts: 512)
@@ -44,6 +50,10 @@ public protocol NetworkInfoProviding: Sendable {
     func changes() -> AsyncStream<NetworkInfo?>
     /// Transport carrying internet traffic, also when it is cellular; nil when offline.
     func currentTransport() async -> NetworkInfo.Kind?
+    /// The path's preferred interface, followed by its tunnel interfaces. Changes when a VPN is switched on or off,
+    /// which neither the transport nor the local network shows, but not when a standby link such as mobile data
+    /// next to Wi-Fi comes or goes. Empty when offline.
+    func pathInterfaces() async -> [String]
 }
 
 public protocol NetworkScanning: Sendable {
@@ -80,7 +90,8 @@ public protocol SpeedTesting: Sendable {
 }
 
 public protocol InternetChecking: Sendable {
-    func publicIP() async throws -> PublicIPInfo
+    /// Throws only when neither version yields an address.
+    func publicAddresses() async throws -> PublicAddresses
     /// One result per target, in any order.
     func checkConnectivity(gateway: IPv4?) -> AsyncStream<ConnectivityCheck>
 }

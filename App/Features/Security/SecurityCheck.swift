@@ -44,6 +44,7 @@ import SwiftUI
         let targets = model.devices.filter { $0.isOnline && !$0.observation.isSelf }
         let scanner = model.services.portScanner
         let store = model.store
+        let ports = PortCatalog.security(including: model.scanPorts)
         total = targets.count
         var failed = 0
         var moved = false
@@ -55,7 +56,7 @@ import SwiftUI
             var waiting = targets.makeIterator()
             for _ in 0..<4 {
                 guard let device = waiting.next() else { break }
-                group.addTask { [id = device.id, ip = device.ip] in (id, await Self.probe(ip, with: scanner)) }
+                group.addTask { [id = device.id, ip = device.ip] in (id, await Self.probe(ip, ports: ports, with: scanner)) }
             }
             for await (id, result) in group {
                 // On another network the same addresses are other devices.
@@ -72,7 +73,7 @@ import SwiftUI
                 completed += 1
                 if result.failed || !result.responded { failed += 1 }
                 if let device = waiting.next() {
-                    group.addTask { [id = device.id, ip = device.ip] in (id, await Self.probe(ip, with: scanner)) }
+                    group.addTask { [id = device.id, ip = device.ip] in (id, await Self.probe(ip, ports: ports, with: scanner)) }
                 }
             }
         }
@@ -102,11 +103,12 @@ import SwiftUI
                         findings: SecurityAssessor.assess(devices: model.devices, audit: audit))
     }
 
-    private nonisolated static func probe(_ ip: IPv4, with scanner: any PortScanning) async -> PortResult {
+    private nonisolated static func probe(_ ip: IPv4, ports: [UInt16],
+                                          with scanner: any PortScanning) async -> PortResult {
         var result = PortResult()
         var finished = false
         do {
-            for try await step in scanner.scan(host: ip.description, ports: PortCatalog.security, timeout: 1) {
+            for try await step in scanner.scan(host: ip.description, ports: ports, timeout: 1) {
                 if Task.isCancelled { break }
                 if let port = step.openPort { result.open.insert(port) }
                 finished = step.completed >= step.total
@@ -116,7 +118,7 @@ import SwiftUI
             result.failed = true
         }
         // Progress does not name closed ports, so an unfinished scan only vouches for the open ones.
-        result.probed = finished ? Set(PortCatalog.security) : result.open
+        result.probed = finished ? Set(ports) : result.open
         return result
     }
 }

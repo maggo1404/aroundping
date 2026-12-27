@@ -280,6 +280,41 @@ private struct Scanner {
         }
     }
 
+    @Test func demoHasBothAddresses() async throws {
+        let addresses = try await NetworkServices.demo.internet.publicAddresses()
+        #expect(addresses.v4?.ip == "203.0.113.42")
+        #expect(addresses.v6?.ip.hasPrefix("2001:db8:") == true)
+        #expect(addresses.primary == .v6)
+        #expect(addresses.v4 == PublicIPInfo(ip: "203.0.113.42", countryCode: "DE"))
+        #expect(addresses.v6?.provider != nil && addresses.v6?.asn != nil && addresses.v6?.city != nil)
+    }
+
+    @Test(arguments: [[UInt16](), [22, 4711]])
+    func demoScanFollowsThePortList(ports: [UInt16]) async throws {
+        let services = NetworkServices.demo
+        let info = try #require(await services.networkInfo.currentNetwork())
+        var latest: [IPv4: DeviceObservation] = [:]
+        for try await case .observed(let observation) in services.scanner.scan(info, options: ScanOptions(ports: ports)) {
+            latest[observation.ip] = observation
+        }
+        #expect(latest.values.allSatisfy { $0.openPorts.isSubset(of: ports) && $0.probedPorts.isSubset(of: ports) })
+        #expect(latest.values.contains { $0.openPorts == [22] } == ports.contains(22))
+    }
+
+    @Test func demoScanRechecksRememberedPorts() async throws {
+        let services = NetworkServices.demo
+        let info = try #require(await services.networkInfo.currentNetwork())
+        let gateway = try #require(info.gateway)
+        let options = ScanOptions(ports: [], recheckedPorts: [gateway: [53, 4711]])
+        var latest: [IPv4: DeviceObservation] = [:]
+        for try await case .observed(let observation) in services.scanner.scan(info, options: options) {
+            latest[observation.ip] = observation
+        }
+        #expect(latest[gateway]?.probedPorts == [53, 4711])
+        #expect(latest[gateway]?.openPorts == [53])
+        #expect(latest.values.filter { $0.ip != gateway }.allSatisfy { $0.probedPorts.isEmpty })
+    }
+
     /// The time limit is the failure mode: a ping without count only ends through cancellation.
     @Test(.timeLimit(.minutes(1))) func demoStreamsStopWhenCancelled() async throws {
         // Cancel only once replies flow. A fixed delay says nothing about whether a busy machine got that far.

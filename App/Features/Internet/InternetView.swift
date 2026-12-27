@@ -9,6 +9,7 @@ struct InternetView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var liveSize: CGFloat = 56
     @State private var test = SpeedTest()
     @State private var diagnosis = Diagnosis()
+    @State private var publicAddresses = PublicAddressLookup()
     @State private var askCellular = false
     @State private var isOffline = false
 
@@ -20,7 +21,7 @@ struct InternetView: View {
                 speedSection
                 ErrorSection(error: test.run.error)
                 DiagnosisSection(diagnosis: diagnosis, isDisabled: test.run.isRunning)
-                PublicIPSection()
+                PublicIPSection(lookup: publicAddresses)
                 SpeedHistorySection(history: test.history) { ids in
                     Task { await test.delete(ids, from: model.store) }
                 }

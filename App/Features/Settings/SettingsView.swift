@@ -27,6 +27,10 @@ struct SettingsView: View {
                         .foregroundStyle(Color.explanatory)
                 }
                 Section {
+                    NavigationLink("Ports to Check") { PortListView() }
+                        .accessibilityIdentifier("settings.ports")
+                }
+                Section {
                     Toggle("New Devices", isOn: notificationBinding($notifyNewDevices))
                     Toggle("Presence of Selected Devices", isOn: notificationBinding($notifyPresence))
                     if notifyNewDevices || notifyPresence || delivery.notificationsDenied {

@@ -426,6 +426,84 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         #expect(start.duration(to: .now) < .seconds(15))
     }
 
+    @Test func probesExactlyTheListedPorts() async throws {
+        var fake = home
+        fake.open[pc] = [445, 9100, 4000]
+        let result = try await collect(LANScanner(timing: fast) { [fake] in fake.probes() },
+                                       ScanOptions(ports: [4000, 4001, 4000, 0]))
+        #expect(result.observations[pc]?.probedPorts == [4000, 4001])
+        #expect(result.observations[pc]?.openPorts == [4000])
+        #expect(result.progress == result.progress.sorted())
+        #expect(result.progress.last == 1)
+    }
+
+    /// Ports found while looking for hosts still lead to the web page.
+    @Test func anEmptyPortListStillWorks() async throws {
+        let requests = Requests()
+        let fake = home
+        let result = try await collect(LANScanner(timing: fast) { fake.probes(requests: requests) },
+                                       ScanOptions(ports: []))
+        #expect(result.observations[pc]?.probedPorts == [])
+        #expect(result.observations[pc]?.netbiosName == "GAMER")
+        #expect(result.observations[speaker]?.openPorts == [443])
+        #expect(requests.all.contains { $0.host == "192.168.1.40" && $0.port == 443 })
+        #expect(result.progress.last == 1)
+    }
+
+    @Test func longListsAreCutAndProbedInRounds() async throws {
+        let ports = [UInt16](1000..<1400)
+        var fake = home
+        fake.open[pc] = [1000, 1199, 1200]
+        let result = try await collect(LANScanner(timing: fast) { [fake] in fake.probes() }, ScanOptions(ports: ports))
+        #expect(result.observations[pc]?.probedPorts.count == PortCatalog.maximumScanPorts)
+        #expect(result.observations[pc]?.openPorts == [1000, 1199])
+
+        let rounds = LANScanner.rounds(for: Array(ports.prefix(60)) + [9100, 80, 443])
+        #expect(rounds.map(\.count) == [25, 25, 13])
+        #expect(rounds.first?.prefix(3) == [80, 443, 9100])
+        #expect(LANScanner.rounds(for: []) == [[]])
+    }
+
+    @Test func rechecksRememberedPortsOfThatHostOnly() async throws {
+        var fake = home
+        fake.open[pc] = [445, 9100, 6000]
+        let options = ScanOptions(ports: [4000], recheckedPorts: [pc: [6000, 6001, 4000, 0], quiet: [6002]])
+        let result = try await collect(LANScanner(timing: fast) { [fake] in fake.probes() }, options)
+        // 6001 is gone: probed and not open. The open 6000 stays.
+        #expect(result.observations[pc]?.probedPorts == [4000, 6000, 6001])
+        #expect(result.observations[pc]?.openPorts == [6000])
+        #expect(result.observations[quiet]?.probedPorts.contains(6002) == true)
+        #expect(result.observations[quiet]?.probedPorts.contains(6001) == false)
+        #expect(result.observations[speaker]?.probedPorts.contains(6000) == false)
+    }
+
+    @Test func rechecksAreCappedAndOnlyForIdentification() async throws {
+        let many = Set<UInt16>(10_000..<10_500)
+        let fake = home
+        let full = try await collect(LANScanner(timing: fast) { fake.probes() },
+                                     ScanOptions(ports: [], recheckedPorts: [pc: many]))
+        #expect(full.observations[pc]?.probedPorts == Set(10_000..<10_100))
+        var presence = ScanOptions.presenceOnly
+        presence.recheckedPorts = [pc: many]
+        let light = try await collect(LANScanner(timing: fast) { fake.probes() }, presence)
+        #expect(light.observations[pc]?.probedPorts == [])
+    }
+
+    @Test func theStartingHostChangesFromScanToScan() {
+        let hosts = (1...251).map { IPv4(rawValue: 0xC0A8_0100 + $0) }
+        let router = hosts[0]
+        var firstQuarter: Set<IPv4> = []
+        for turn in 1...4 {
+            let order = LANScanner.turned(hosts, router: router, turn: turn)
+            #expect(order.first == router)
+            #expect(order.sorted() == hosts)
+            firstQuarter.formUnion(order.dropFirst().prefix(63))
+        }
+        #expect(firstQuarter.count == 250)
+        #expect(LANScanner.turned([], router: nil, turn: 3).isEmpty)
+        #expect(LANScanner.turned([router], router: router, turn: 3) == [router])
+    }
+
     /// Counts probes instead of seconds: without the budget all of them would be made, loaded machine or not.
     @Test func keepsTheTimeBudget() async throws {
         let probed = Mutex(0)
