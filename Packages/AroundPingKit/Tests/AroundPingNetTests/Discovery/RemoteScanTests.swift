@@ -199,6 +199,35 @@ private struct Remote: Sendable {
         #expect(fake.log.count("tcp ") == 2 * 1022)
     }
 
+    /// The first lookups can wait behind the local network prompt for longer than the identification budget.
+    @Test func aWaitForTheServerDoesNotCostThePortProbes() async throws {
+        var fake = Remote()
+        fake.pings = (1...6).map { IPv4(rawValue: range.network.rawValue + $0) }
+        fake.open = [:]
+        fake.lookupTime = .seconds(4)
+        var timing = fast
+        timing.identificationBudget = 3
+        timing.identificationPerHost = 0
+        fake.timing = timing
+        let result = try await fake.scan(dnsServer: "10.8.0.1", options: ScanOptions(ports: [22]))
+        #expect(result.devices.values.filter { $0.probedPorts.contains(22) }.count == 6)
+    }
+
+    @Test func theDNSPassHasItsOwnLimit() async throws {
+        var fake = Remote()
+        fake.pings = (1...200).map { IPv4(rawValue: range.network.rawValue + $0) }
+        fake.open = [:]
+        fake.names = [:]
+        fake.otherNames = .name("host.office.example")
+        fake.lookupTime = .milliseconds(100)
+        var timing = fast
+        timing.dnsPassBudget = 0.15
+        fake.timing = timing
+        let result = try await fake.scan(options: ScanOptions(ports: [22]))
+        #expect(result.devices.values.filter { $0.reverseDNSName != nil }.count < 200)
+        #expect(result.devices.values.filter { $0.probedPorts.contains(22) }.count == 200)
+    }
+
     @Test func leavesADeadServerAlone() async throws {
         var fake = Remote()
         fake.pings = (1...200).map { IPv4(rawValue: range.network.rawValue + $0) }
@@ -326,5 +355,14 @@ private struct Remote: Sendable {
         #expect(result.abandoned >= 16 && result.abandoned <= 40)
         #expect(result.after == 0)
         print("limit 16 found \(result.found)")
+    }
+}
+
+@Suite struct DescriptorLimitTests {
+    @Test func raisesTowards1024WithinTheHardLimitAndNeverLowers() {
+        #expect(DescriptorLimit.target(soft: 256, hard: 10_000) == 1024)
+        #expect(DescriptorLimit.target(soft: 256, hard: 512) == 512)
+        #expect(DescriptorLimit.target(soft: 4096, hard: 10_000) == 4096)
+        DescriptorLimit.raise
     }
 }

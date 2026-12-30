@@ -154,6 +154,7 @@ final class ReverseResolver: Sendable {
     var abandonedCalls: Int { abandoned.withLock { $0 } }
 
     func name(of endpoint: Endpoint, timeout: TimeInterval) async -> Outcome {
+        DescriptorLimit.raise
         guard abandonedCalls < limit else { return .skipped }
         let once = Once<Outcome>()
         let call = Call()

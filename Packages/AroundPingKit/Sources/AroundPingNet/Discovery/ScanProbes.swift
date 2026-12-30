@@ -127,6 +127,9 @@ struct ScanTiming: Sendable {
     var ssdpTimeout: TimeInterval = 1.2
     var httpTimeout: TimeInterval = 2
     var dnsTimeout: TimeInterval = 2
+    /// Routed scans: time for the reverse DNS pass, on top of the identification budget. Room for the local
+    /// network prompt (15 s) and, after it, a full /22.
+    var dnsPassBudget: TimeInterval = 20
 
     /// Across a VPN or mobile data a round trip takes 100 to 300 ms. A silent /24 ends after about 23 s.
     static let remote = ScanTiming(

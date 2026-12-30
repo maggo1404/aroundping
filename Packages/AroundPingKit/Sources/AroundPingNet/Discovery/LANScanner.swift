@@ -41,7 +41,8 @@ public struct LANScanner: NetworkScanning {
     private func stream(
         _ work: @escaping @Sendable (@escaping @Sendable (ScanEvent) -> Void) async throws -> Void
     ) -> AsyncThrowingStream<ScanEvent, any Error> {
-        AsyncThrowingStream { continuation in
+        DescriptorLimit.raise
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     try await work { continuation.yield($0) }
@@ -296,15 +297,26 @@ public struct LANScanner: NetworkScanning {
             + Double(rechecks.values.reduce(0) { $0 + $1.count }) / size
         let budget = min(timing.identificationBudget + timing.identificationPerHost * shares,
                          max(timing.identificationCap, timing.identificationBudget))
-        let identifier = HostIdentifier(probes: probes, store: store, limiter: limiter,
-                                        deadline: ContinuousClock.now + .seconds(budget),
-                                        naming: area.naming, timing: timing)
         let routed = if case .routed = area.naming { true } else { false }
         let total = max(hosts.count * ((routed ? 2 : 1) + rounds.count), 1)
         let done = Counter()
         let step: @Sendable () async -> Void = {
             await store.progress(from + (0.98 - from) * Double(done.next()) / Double(total))
         }
+        func makeIdentifier(for seconds: TimeInterval) -> HostIdentifier {
+            HostIdentifier(probes: probes, store: store, limiter: limiter, deadline: ContinuousClock.now + .seconds(seconds),
+                           naming: area.naming, timing: timing)
+        }
+        // With a time limit of its own: the first lookup may sit behind the local network prompt, and that wait
+        // must not be taken from the time for everything else.
+        if routed {
+            let lookups = makeIdentifier(for: timing.dnsPassBudget)
+            await discoveryForEach(hosts, width: 24) { ip in
+                await lookups.reverseDNS(ip)
+                await step()
+            }
+        }
+        let identifier = makeIdentifier(for: budget)
         let askNames: @Sendable (IPv4) async -> Void = { ip in
             await identifier.names(ip)
             await step()
@@ -323,10 +335,6 @@ public struct LANScanner: NetworkScanning {
         // Across routers most UDP questions run into their timeout. On a large range that would use up all the time,
         // so the quick DNS names and the first ports of every host come before them.
         if routed {
-            await discoveryForEach(hosts, width: 24) { ip in
-                await identifier.reverseDNS(ip)
-                await step()
-            }
             let first = later.removeFirst()
             await probePorts(first.offset, first.element)
         }
