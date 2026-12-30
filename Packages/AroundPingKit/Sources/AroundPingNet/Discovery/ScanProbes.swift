@@ -13,6 +13,13 @@ struct ScanProbes: Sendable {
     var confirmAccess: @Sendable (_ destination: IPv4, _ gateway: IPv4?, _ patience: TimeInterval) async throws
         -> LocalAccess.Verdict
     var close: @Sendable () -> Void = {}
+    var interfaces: @Sendable () -> [InterfaceAddress] = { InterfaceAddress.all() }
+    /// The address of a DNS server given as address or host name; nil when there is none.
+    var resolveServer: @Sendable (String) async -> String? = { await ScanProbes.liveResolve($0) }
+    /// The name of an address according to `server`, or to the system's resolver when nil.
+    var reverse: @Sendable (_ ip: IPv4, _ server: String?, _ timeout: TimeInterval) async -> ReverseAnswer = {
+        await ScanProbes.liveReverse($0, server: $1, timeout: $2)
+    }
 
     static func live() -> ScanProbes {
         let http = LocalHTTPClient()
@@ -52,6 +59,52 @@ extension ScanProbes {
     }
 }
 
+enum ReverseAnswer: Sendable, Equatable {
+    case name(String)
+    /// The server answered, but knows no name.
+    case noName
+    /// No reply at all.
+    case silent
+    /// The system resolver was not asked, which says nothing about it.
+    case skipped
+    /// iOS refuses access to the server.
+    case denied
+}
+
+extension ScanProbes {
+    static func liveResolve(_ server: String) async -> String? {
+        (try? await Resolver.resolve(server, timeout: 3))?.first?.addressString
+    }
+
+    static func liveReverse(_ ip: IPv4, server: String?, port: UInt16 = 53, timeout: TimeInterval) async -> ReverseAnswer {
+        guard let server else {
+            // Only the system resolver knows the servers a VPN brings along; iOS does not tell us their addresses.
+            switch await ReverseResolver.shared.name(of: Endpoint(ip: ip, port: 0), timeout: timeout) {
+            case .name(let name): return .name(name)
+            case .noName: return .noName
+            case .timedOut: return .silent
+            case .skipped: return .skipped
+            }
+        }
+        let client = DNSClient(port: port, timeout: timeout) { nil }
+        do {
+            let answer = try await client.query(ip.description, type: .ptr, server: server)
+            let value = answer.records.first { $0.type == .ptr }?.value
+            return value.flatMap(HostIdentifier.hostName(fromPointer:)).map(ReverseAnswer.name) ?? .noName
+        } catch {
+            return reverseAnswer(for: error)
+        }
+    }
+
+    static func reverseAnswer(for error: any Error) -> ReverseAnswer {
+        switch error as? NetworkToolError {
+        case .hostNotFound, .serverRejected: .noName
+        case .localNetworkDenied: .denied
+        default: .silent
+        }
+    }
+}
+
 struct ScanTiming: Sendable {
     /// Waiting time for the answer to the local network prompt.
     var promptPatience: TimeInterval = 20
@@ -66,4 +119,21 @@ struct ScanTiming: Sendable {
     var identificationPerHost: TimeInterval = 0.15
     var identificationCap: TimeInterval = 40
     var browseDuration: TimeInterval = 4
+    /// Upper limit for `presenceBudget` times the number of blocks.
+    var presenceCap: TimeInterval = .infinity
+    /// Waiting times for the questions asked to a live host.
+    var identifyTCPTimeout: TimeInterval = 0.6
+    var netbiosTimeout: TimeInterval = 0.8
+    var ssdpTimeout: TimeInterval = 1.2
+    var httpTimeout: TimeInterval = 2
+    var dnsTimeout: TimeInterval = 2
+    /// Routed scans: time for the reverse DNS pass, on top of the identification budget. Room for the local
+    /// network prompt (15 s) and, after it, a full /22.
+    var dnsPassBudget: TimeInterval = 20
+
+    /// Across a VPN or mobile data a round trip takes 100 to 300 ms. A silent /24 ends after about 23 s.
+    static let remote = ScanTiming(
+        pingTimeout: 1.5, tcpTimeout: 0.9, presenceBudget: 24, identificationBudget: 12, identificationPerHost: 0.3,
+        identificationCap: 60, presenceCap: 60, identifyTCPTimeout: 1.2, netbiosTimeout: 1.5, ssdpTimeout: 1.8,
+        httpTimeout: 4)
 }

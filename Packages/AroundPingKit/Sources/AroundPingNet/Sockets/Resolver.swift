@@ -1,5 +1,6 @@
 import AroundPingCore
 import Foundation
+import Synchronization
 
 #if canImport(Darwin)
 import Darwin
@@ -7,10 +8,12 @@ import Darwin
 import Glibc
 #endif
 
-/// Name resolution through the system resolver. `getaddrinfo` and `getnameinfo` block, so they run on
-/// their own queue.
+/// Name resolution through the system resolver. `getaddrinfo` and `getnameinfo` block, so they run off
+/// the cooperative pool.
 enum Resolver {
     private static let queue = DispatchQueue(label: "AroundPing.resolver", attributes: .concurrent)
+    /// Serial, so that timeouts still fire when blocked lookups occupy every thread of the shared pool.
+    fileprivate static let timers = DispatchQueue(label: "AroundPing.resolver.timers")
 
     /// Trims and rejects what cannot be a host name or address literal.
     static func sanitize(_ host: String) throws(NetworkToolError) -> String {
@@ -74,14 +77,17 @@ enum Resolver {
     }
 
     static func reverseName(of endpoint: Endpoint, timeout: TimeInterval) async -> String? {
-        let name = await offPool(timeout: timeout) { () -> String in
-            endpoint.withSockaddr { address, length in
-                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                guard getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NAMEREQD) == 0 else { return "" }
-                return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            }
+        guard case .name(let name) = await ReverseResolver.shared.name(of: endpoint, timeout: timeout) else { return nil }
+        return name
+    }
+
+    fileprivate static func nameInfo(of endpoint: Endpoint) -> String? {
+        endpoint.withSockaddr { address, length in
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NAMEREQD) == 0 else { return nil }
+            let name = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            return name.isEmpty ? nil : name
         }
-        return name.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private static func lookup(_ name: String, flags: Int32) -> [Endpoint] {
@@ -112,11 +118,77 @@ enum Resolver {
             await withCheckedContinuation { continuation in
                 once.install(continuation)
                 queue.async { once.resume(work()) }
-                queue.asyncAfter(deadline: .now() + timeout) { once.resume(nil) }
+                timers.asyncAfter(deadline: .now() + timeout) { once.resume(nil) }
             }
         } onCancel: {
             once.resume(nil)
         }
+    }
+}
+
+/// Reverse lookups, each on a thread of its own: `getnameinfo` can block for half a minute, and in a shared
+/// pool a few such calls would stall all the others.
+final class ReverseResolver: Sendable {
+    enum Outcome: Sendable, Equatable {
+        case name(String)
+        case noName
+        case timedOut
+        /// Not attempted: too many earlier calls are still blocked.
+        case skipped
+    }
+
+    /// Bounds the threads left behind. Far above the lookups a scan runs at once, so that some addresses
+    /// that hang do not cost the others their names; a resolver that never answers is given up on much earlier.
+    static let shared = ReverseResolver(limit: 128) { Resolver.nameInfo(of: $0) }
+
+    private let limit: Int
+    private let lookup: @Sendable (Endpoint) -> String?
+    /// Calls nobody waits for any more that have not returned.
+    private let abandoned = Mutex(0)
+
+    init(limit: Int, lookup: @escaping @Sendable (Endpoint) -> String?) {
+        self.limit = limit
+        self.lookup = lookup
+    }
+
+    var abandonedCalls: Int { abandoned.withLock { $0 } }
+
+    func name(of endpoint: Endpoint, timeout: TimeInterval) async -> Outcome {
+        DescriptorLimit.raise
+        guard abandonedCalls < limit else { return .skipped }
+        let once = Once<Outcome>()
+        let call = Call()
+        let giveUp: @Sendable () -> Void = { [self] in
+            call.state.withLock { state in
+                guard state == .running else { return }
+                state = .abandoned
+                abandoned.withLock { $0 += 1 }
+            }
+            once.resume(.timedOut)
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                once.install(continuation)
+                let thread = Thread { [self] in
+                    let name = lookup(endpoint)
+                    call.state.withLock { state in
+                        if state == .abandoned { abandoned.withLock { $0 -= 1 } }
+                        state = .returned
+                    }
+                    once.resume(name.map(Outcome.name) ?? .noName)
+                }
+                thread.stackSize = 256 * 1024
+                thread.start()
+                Resolver.timers.asyncAfter(deadline: .now() + timeout, execute: giveUp)
+            }
+        } onCancel: {
+            giveUp()
+        }
+    }
+
+    private final class Call: Sendable {
+        enum State { case running, abandoned, returned }
+        let state = Mutex(State.running)
     }
 }
 

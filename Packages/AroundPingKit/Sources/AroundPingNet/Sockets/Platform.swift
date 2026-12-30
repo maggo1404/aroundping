@@ -205,3 +205,27 @@ final class OwnedFD: Sendable {
     init(_ raw: Int32) { self.raw = raw }
     deinit { Sys.closeDescriptor(raw) }
 }
+
+/// Sockets and blocked lookups (on iOS each `getnameinfo` holds a kqueue) can together exceed the usual
+/// soft limit of 256 descriptors.
+enum DescriptorLimit {
+    static let wanted: rlim_t = 1024
+
+    /// The soft limit to have; never below the present one.
+    static func target(soft: rlim_t, hard: rlim_t) -> rlim_t { max(soft, min(wanted, hard)) }
+
+    /// Raises the limit on first use; a refusal leaves things as they were.
+    static let raise: Void = {
+        #if canImport(Darwin)
+        let resource = RLIMIT_NOFILE
+        #else
+        let resource = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
+        #endif
+        var limit = rlimit()
+        guard getrlimit(resource, &limit) == 0 else { return }
+        let raised = target(soft: limit.rlim_cur, hard: limit.rlim_max)
+        guard raised > limit.rlim_cur else { return }
+        limit.rlim_cur = raised
+        _ = setrlimit(resource, &limit)
+    }()
+}

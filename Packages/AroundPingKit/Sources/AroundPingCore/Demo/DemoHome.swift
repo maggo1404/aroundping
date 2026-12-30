@@ -79,3 +79,30 @@ enum DemoHome {
         }
     }
 }
+
+/// The invented office network behind a demo remote scan.
+enum DemoRemote {
+    static let slowRange = Subnet(containing: IPv4(rawValue: 0x0A14_2800), prefix: 24)
+    static let slowDuration: TimeInterval = 18
+
+    /// Up to six devices, placed from the first usable address on; small ranges hold fewer.
+    static func devices(in subnet: Subnet) -> [DeviceObservation] {
+        let spare: UInt32 = subnet.prefix < 31 ? 1 : 0
+        let first = subnet.network.rawValue + spare
+        let last = subnet.broadcast.rawValue - spare
+        func device(_ offset: UInt32, _ latency: TimeInterval, _ name: String, netbios: String? = nil,
+                    title: String? = nil, ports: Set<UInt16>) -> (UInt32, DeviceObservation) {
+            (offset, DeviceObservation(
+                ip: IPv4(rawValue: first &+ offset), latency: latency, reverseDNSName: name + ".office.example",
+                netbiosName: netbios, httpTitle: title, openPorts: ports))
+        }
+        return [
+            device(0, 0.042, "gateway", title: "Router", ports: [53, 80, 443]),
+            device(1, 0.047, "nas", netbios: "OFFICE-NAS", title: "Synology DiskStation", ports: [22, 80, 445, 5000]),
+            device(4, 0.051, "printer", title: "Brother HL-L2350DW", ports: [80, 631, 9100]),
+            device(9, 0.055, "pc-reception", netbios: "RECEPTION", ports: [445, 3389]),
+            device(19, 0.044, "server", ports: [22, 80, 443]),
+            device(30, 0.063, "camera", ports: [80, 554]),
+        ].filter { $0.0 <= last - first }.map(\.1)
+    }
+}

@@ -11,6 +11,8 @@ enum AppSettings {
     static let deviceSort = "deviceSort"
     static let scanPorts = "scanPorts"
     static let customPortRange = "customPortRange"
+    static let remoteRange = "remoteRange"
+    static let remoteDNSServer = "remoteDNSServer"
 
     static let defaultAutoScanMinutes = 5
     static let defaultCustomPortRange = "1-1024"

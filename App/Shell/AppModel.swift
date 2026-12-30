@@ -233,6 +233,9 @@ final class AppModel {
                     let device = try await store.record(observation, in: opened.id, at: .now)
                     guard generation == scanGeneration else { return }
                     showScanned(device)
+                case .dnsServerSilent, .dnsServerDenied:
+                    // Only remote scans send it.
+                    break
                 }
             }
             // A cancelled stream ends without an error; finishing it would mark unseen devices offline.
