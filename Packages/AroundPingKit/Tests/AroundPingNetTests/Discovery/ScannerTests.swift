@@ -118,7 +118,7 @@ private func collect(_ scanner: LANScanner, _ options: ScanOptions = ScanOptions
         switch event {
         case .progress(let value): result.progress.append(value)
         case .observed(let observation): result.observations[observation.ip] = observation
-        case .dnsServerSilent: break
+        case .dnsServerSilent, .dnsServerDenied: break
         }
     }
     return result

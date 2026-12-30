@@ -164,9 +164,12 @@ public struct LANScanner: NetworkScanning {
             await store.repeatScan()
         }
         if witness != nil { memory.set(false) }
-        if entered != nil, options.identifiesDevices, await store.addresses.contains(where: { !own.contains($0) }),
-           await lookups.serverIsSilent {
-            emit(.dnsServerSilent)
+        if entered != nil, options.identifiesDevices, await store.addresses.contains(where: { !own.contains($0) }) {
+            if await lookups.serverIsDenied {
+                emit(.dnsServerDenied)
+            } else if await lookups.serverIsSilent {
+                emit(.dnsServerSilent)
+            }
         }
         await store.progress(1)
     }
@@ -296,24 +299,40 @@ public struct LANScanner: NetworkScanning {
         let identifier = HostIdentifier(probes: probes, store: store, limiter: limiter,
                                         deadline: ContinuousClock.now + .seconds(budget),
                                         naming: area.naming, timing: timing)
-        let total = max(hosts.count * (1 + rounds.count), 1)
+        let routed = if case .routed = area.naming { true } else { false }
+        let total = max(hosts.count * ((routed ? 2 : 1) + rounds.count), 1)
         let done = Counter()
         let step: @Sendable () async -> Void = {
             await store.progress(from + (0.98 - from) * Double(done.next()) / Double(total))
         }
-        await discoveryForEach(hosts, width: 24) { ip in
+        let askNames: @Sendable (IPv4) async -> Void = { ip in
             await identifier.names(ip)
             await step()
         }
-        // One round after the other across all hosts: when time runs out, later ports are dropped before earlier ones.
-        // On a large network even the first round can be cut short, so the starting host changes from scan to scan.
-        for (index, round) in rounds.enumerated() {
+        let probePorts: @Sendable (Int, [UInt16]) async -> Void = { index, round in
             await discoveryForEach(hosts, width: 24) { ip in
                 // Rechecks go with the first round: they are the ones most likely to matter.
                 await identifier.ports(ip, index == 0 ? round + (rechecks[ip] ?? []) : round)
                 if index == 0 { await identifier.web(ip) }
                 await step()
             }
+        }
+        // One round after the other across all hosts: when time runs out, later ports are dropped before earlier ones.
+        // On a large network even the first round can be cut short, so the starting host changes from scan to scan.
+        var later = Array(rounds.enumerated())
+        // Across routers most UDP questions run into their timeout. On a large range that would use up all the time,
+        // so the quick DNS names and the first ports of every host come before them.
+        if routed {
+            await discoveryForEach(hosts, width: 24) { ip in
+                await identifier.reverseDNS(ip)
+                await step()
+            }
+            let first = later.removeFirst()
+            await probePorts(first.offset, first.element)
+        }
+        await discoveryForEach(hosts, width: 24, askNames)
+        for (index, round) in later {
+            await probePorts(index, round)
         }
     }
 

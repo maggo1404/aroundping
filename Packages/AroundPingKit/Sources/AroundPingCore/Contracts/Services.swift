@@ -23,6 +23,9 @@ public enum ScanEvent: Sendable, Hashable {
     case observed(DeviceObservation)
     /// Remote scans only, at most once: the DNS server the user entered gave no answer at all, so names are missing.
     case dnsServerSilent
+    /// Remote scans only, at most once and instead of `dnsServerSilent`: the entered DNS server is in the local network
+    /// and iOS refuses access to it. The scan itself goes on.
+    case dnsServerDenied
 }
 
 public struct ScanOptions: Sendable, Hashable {

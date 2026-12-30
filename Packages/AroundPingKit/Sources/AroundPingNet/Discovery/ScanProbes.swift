@@ -65,6 +65,10 @@ enum ReverseAnswer: Sendable, Equatable {
     case noName
     /// No reply at all.
     case silent
+    /// The system resolver was not asked, which says nothing about it.
+    case skipped
+    /// iOS refuses access to the server.
+    case denied
 }
 
 extension ScanProbes {
@@ -75,20 +79,28 @@ extension ScanProbes {
     static func liveReverse(_ ip: IPv4, server: String?, port: UInt16 = 53, timeout: TimeInterval) async -> ReverseAnswer {
         guard let server else {
             // Only the system resolver knows the servers a VPN brings along; iOS does not tell us their addresses.
-            let start = ContinuousClock.now
-            if let name = await Resolver.reverseName(of: Endpoint(ip: ip, port: 0), timeout: timeout) { return .name(name) }
-            // It does not say why there is no name; only the time tells silence from a denial.
-            return start.duration(to: .now) < .seconds(timeout * 0.9) ? .noName : .silent
+            switch await ReverseResolver.shared.name(of: Endpoint(ip: ip, port: 0), timeout: timeout) {
+            case .name(let name): return .name(name)
+            case .noName: return .noName
+            case .timedOut: return .silent
+            case .skipped: return .skipped
+            }
         }
         let client = DNSClient(port: port, timeout: timeout) { nil }
         do {
             let answer = try await client.query(ip.description, type: .ptr, server: server)
             let value = answer.records.first { $0.type == .ptr }?.value
             return value.flatMap(HostIdentifier.hostName(fromPointer:)).map(ReverseAnswer.name) ?? .noName
-        } catch NetworkToolError.hostNotFound, NetworkToolError.serverRejected {
-            return .noName
         } catch {
-            return .silent
+            return reverseAnswer(for: error)
+        }
+    }
+
+    static func reverseAnswer(for error: any Error) -> ReverseAnswer {
+        switch error as? NetworkToolError {
+        case .hostNotFound, .serverRejected: .noName
+        case .localNetworkDenied: .denied
+        default: .silent
         }
     }
 }

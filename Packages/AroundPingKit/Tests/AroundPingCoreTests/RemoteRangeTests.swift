@@ -45,6 +45,7 @@ import Testing
                 #expect(subnet.contains(observation.ip))
                 devices[observation.ip] = observation
             case .dnsServerSilent: silent += 1
+            case .dnsServerDenied: Issue.record("the demo never denies")
             case .progress: break
             }
         }
@@ -76,7 +77,7 @@ import Testing
                 first = first ?? start.duration(to: .now)
                 devices.insert(observation.ip)
             case .progress(let value): progress.append(value)
-            case .dnsServerSilent: break
+            case .dnsServerSilent, .dnsServerDenied: break
             }
         }
         #expect(try #require(first) < .seconds(10))

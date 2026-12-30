@@ -18,8 +18,9 @@ struct HostIdentifier: Sendable {
     }
 
     /// The cheap questions: who are you?
+    /// Routed scans ask for DNS names beforehand, see `reverseDNS`.
     func names(_ ip: IPv4) async {
-        async let dns: Void = reverseDNS(ip)
+        async let dns: Void = linkReverseDNS(ip)
         async let mdns: Void = multicastName(ip)
         async let netbios: Void = netBIOS(ip)
         async let upnp: Void = ssdp(ip)
@@ -53,7 +54,11 @@ struct HostIdentifier: Sendable {
         return value.isEmpty || value.hasSuffix(".arpa") ? nil : String(value.prefix(255))
     }
 
-    private func reverseDNS(_ ip: IPv4) async {
+    private func linkReverseDNS(_ ip: IPv4) async {
+        if case .link = naming { await reverseDNS(ip) }
+    }
+
+    func reverseDNS(_ ip: IPv4) async {
         let found: String?
         switch naming {
         case .link(let resolver):
@@ -148,6 +153,7 @@ actor ReverseLookups {
     private let ask: @Sendable (IPv4) async -> ReverseAnswer
     private var replied = false
     private var unanswered = 0
+    private(set) var serverIsDenied = false
 
     init(unusable: Bool = false, ask: @escaping @Sendable (IPv4) async -> ReverseAnswer) {
         self.unusable = unusable
@@ -155,7 +161,7 @@ actor ReverseLookups {
     }
 
     func name(of ip: IPv4) async -> String? {
-        guard !unusable, replied || unanswered < Self.patience else { return nil }
+        guard !unusable, !serverIsDenied, replied || unanswered < Self.patience else { return nil }
         let answer = await ask(ip)
         // A cancelled lookup says nothing about the server.
         guard !Task.isCancelled else { return nil }
@@ -167,6 +173,10 @@ actor ReverseLookups {
             replied = true
         case .silent:
             unanswered += 1
+        case .denied:
+            serverIsDenied = true
+        case .skipped:
+            break
         }
         return nil
     }

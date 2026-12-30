@@ -32,10 +32,13 @@ private struct Remote: Sendable {
     var resolved: String? = "10.8.0.1"
     var access: LocalAccess.Verdict = .reachable
     var log = Log()
+    var timing = fast
+    var lookupTime = Duration.zero
+    var udpTime = Duration.zero
 
     func scanner() -> LANScanner {
         let fake = self
-        return LANScanner(timing: fast, remoteTiming: fast) {
+        return LANScanner(timing: fast, remoteTiming: fake.timing) {
             ScanProbes(
                 sweep: { hosts, _ in
                     AsyncStream { continuation in
@@ -49,6 +52,7 @@ private struct Remote: Sendable {
                 },
                 udp: { ip, port, _, _ in
                     fake.log.add("udp \(ip) \(port)")
+                    try? await Task.sleep(for: fake.udpTime)
                     return nil
                 },
                 get: { _, _, _, _ in nil },
@@ -68,24 +72,27 @@ private struct Remote: Sendable {
                 },
                 reverse: { ip, server, _ in
                     fake.log.add("reverse \(server ?? "system") \(ip)")
+                    try? await Task.sleep(for: fake.lookupTime)
                     return fake.names[ip] ?? fake.otherNames
                 })
         }
     }
 
     func scan(_ subnet: Subnet = range, dnsServer: String? = nil, options: ScanOptions = ScanOptions())
-        async throws -> (devices: [IPv4: DeviceObservation], progress: [Double], silent: Int) {
+        async throws -> (devices: [IPv4: DeviceObservation], progress: [Double], silent: Int, denied: Int) {
         var devices: [IPv4: DeviceObservation] = [:]
         var progress: [Double] = []
         var silent = 0
+        var denied = 0
         for try await event in scanner().scanRemote(subnet, dnsServer: dnsServer, options: options) {
             switch event {
             case .observed(let observation): devices[observation.ip] = observation
             case .progress(let value): progress.append(value)
             case .dnsServerSilent: silent += 1
+            case .dnsServerDenied: denied += 1
             }
         }
-        return (devices, progress, silent)
+        return (devices, progress, silent, denied)
     }
 }
 
@@ -136,6 +143,60 @@ private struct Remote: Sendable {
         #expect(try await fake.scan(dnsServer: "10.8.0.1").silent == (answer == .silent ? 1 : 0))
         // Without an entered server there is nothing to report.
         #expect(try await fake.scan().silent == 0)
+    }
+
+    @Test func reportsADeniedServerOnceAndGoesOn() async throws {
+        var fake = Remote()
+        fake.names = [server: .denied]
+        fake.otherNames = .denied
+        let result = try await fake.scan(dnsServer: "192.168.1.1")
+        #expect(result.denied == 1)
+        #expect(result.silent == 0)
+        #expect(Set(result.devices.keys) == [server, printer])
+        #expect(result.devices[printer]?.openPorts == [443])
+        #expect(ScanProbes.reverseAnswer(for: NetworkToolError.localNetworkDenied) == .denied)
+        #expect(ScanProbes.reverseAnswer(for: NetworkToolError.timedOut) == .silent)
+        #expect(ScanProbes.reverseAnswer(for: NetworkToolError.hostNotFound("x")) == .noName)
+    }
+
+    @Test func skippedLookupsDoNotMakeAServerSilent() async throws {
+        var fake = Remote()
+        fake.names = [:]
+        fake.otherNames = .skipped
+        #expect(try await fake.scan(dnsServer: "10.8.0.1").silent == 0)
+    }
+
+    /// 1022 hosts whose NetBIOS and SSDP questions all time out must not use up the time for the DNS names.
+    @Test func everyHostOfALargeRangeGetsItsNameFirst() async throws {
+        let subnet = Subnet(containing: range.network, prefix: 22)
+        var fake = Remote()
+        fake.pings = (1...1022).map { IPv4(rawValue: subnet.network.rawValue + $0) }
+        fake.open = [:]
+        fake.names = [:]
+        fake.otherNames = .name("host.office.example")
+        fake.lookupTime = .milliseconds(20)
+        fake.udpTime = .milliseconds(180)
+        var timing = fast
+        timing.identificationBudget = 6
+        timing.identificationPerHost = 0
+        fake.timing = timing
+        let result = try await fake.scan(subnet, dnsServer: "10.8.0.1", options: ScanOptions(ports: []))
+        #expect(result.devices.values.filter { $0.reverseDNSName != nil }.count == 1022)
+    }
+
+    @Test func aLargeRangeGetsItsFirstPortsBeforeTheSlowQuestions() async throws {
+        let subnet = Subnet(containing: range.network, prefix: 22)
+        var fake = Remote()
+        fake.pings = (1...1022).map { IPv4(rawValue: subnet.network.rawValue + $0) }
+        fake.open = [:]
+        fake.udpTime = .milliseconds(180)
+        var timing = fast
+        timing.identificationBudget = 6
+        timing.identificationPerHost = 0
+        fake.timing = timing
+        let result = try await fake.scan(subnet, options: ScanOptions(ports: [80, 22]))
+        #expect(result.devices.values.filter { $0.probedPorts.isSuperset(of: [80, 22]) }.count == 1022)
+        #expect(fake.log.count("tcp ") == 2 * 1022)
     }
 
     @Test func leavesADeadServerAlone() async throws {
@@ -225,5 +286,45 @@ private struct Remote: Sendable {
         #expect(try await answer(flags: 0x8185, name: nil) == .noName)
         let mute = try loopbackSocket(type: Sys.datagram, proto: Sys.udp)
         #expect(await ScanProbes.liveReverse(address, server: "127.0.0.1", port: mute.port, timeout: 0.2) == .silent)
+    }
+}
+
+@Suite struct ReverseResolverTests {
+    /// Like a resolver that answers for every other address and blocks on the rest.
+    private func names(limit: Int) async -> (found: Int, abandoned: Int, after: Int) {
+        let release = DispatchSemaphore(value: 0)
+        let resolver = ReverseResolver(limit: limit) { endpoint in
+            guard let ip = endpoint.ipv4, ip.rawValue % 2 == 0 else {
+                _ = release.wait(timeout: .now() + 60)
+                return nil
+            }
+            return "host"
+        }
+        let found = Mutex(0)
+        await discoveryForEach((1...254).map { IPv4(rawValue: 0x0A00_0000 + $0) }, width: 24) { ip in
+            if await resolver.name(of: Endpoint(ip: ip, port: 0), timeout: 0.5) == .name("host") {
+                found.withLock { $0 += 1 }
+            }
+        }
+        let abandoned = resolver.abandonedCalls
+        for _ in 0..<abandoned { release.signal() }
+        let end = ContinuousClock.now + .seconds(30)
+        while resolver.abandonedCalls > 0, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
+        return (found.withLock { $0 }, abandoned, resolver.abandonedCalls)
+    }
+
+    @Test func blockedLookupsCostTheOthersNothing() async {
+        let result = await names(limit: 128)
+        #expect(result.found == 127)
+        #expect(result.abandoned == 127)
+        #expect(result.after == 0)
+    }
+
+    @Test func stopsAskingWhenTooManyCallsAreBlocked() async {
+        let result = await names(limit: 16)
+        // Those under way when the limit was reached still come on top.
+        #expect(result.abandoned >= 16 && result.abandoned <= 40)
+        #expect(result.after == 0)
+        print("limit 16 found \(result.found)")
     }
 }

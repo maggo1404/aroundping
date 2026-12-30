@@ -13,6 +13,7 @@ import UIKit
     private(set) var subnet: Subnet?
     private(set) var progress = 0.0
     private(set) var dnsServerSilent = false
+    private(set) var dnsServerDenied = false
     private(set) var isComplete = false
     private(set) var stoppedInBackground = false
     /// `Device` wants a network; this one is never stored.
@@ -24,6 +25,7 @@ import UIKit
         devices = []
         progress = 0
         dnsServerSilent = false
+        dnsServerDenied = false
         isComplete = false
         stoppedInBackground = false
         // Weak: a screen that is gone for good must not keep scanning.
@@ -34,6 +36,7 @@ import UIKit
                 case .progress(let value): self.progress = min(max(value, 0), 1)
                 case .observed(let observation): self.add(observation)
                 case .dnsServerSilent: self.dnsServerSilent = true
+                case .dnsServerDenied: self.dnsServerDenied = true
                 }
             }
             if !Task.isCancelled { self?.isComplete = true }
@@ -71,6 +74,7 @@ struct RemoteScanView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.isPresented) private var isPresented
+    @Environment(\.openURL) private var openURL
     @AppStorage(AppSettings.remoteRange) private var range = ""
     @AppStorage(AppSettings.remoteDNSServer) private var dnsServer = ""
     @State private var scan = RemoteScan()
@@ -196,9 +200,16 @@ struct RemoteScanView: View {
                     Text("\(scan.devices.count) devices found")
                     if !scan.isComplete { Text(scan.interruption) }
                 }
-                if scan.isComplete && scan.devices.isEmpty {
+                if nobodyElseAnswered {
                     Label("Nobody answered. Is the VPN connected and the range right? Devices can also block requests.",
                           systemImage: "questionmark.circle")
+                }
+            }
+            if scan.dnsServerDenied {
+                Label("The DNS server is in your local network and iOS refuses access to it, so names are missing. Allow Local Network for AroundPing in Settings.",
+                      systemImage: "lock.trianglebadge.exclamationmark")
+                Button("Open Settings", systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             }
             if scan.dnsServerSilent {
@@ -215,6 +226,11 @@ struct RemoteScanView: View {
             Text("These results are not saved. They are gone when you leave this screen.")
                 .foregroundStyle(Color.explanatory)
         }
+    }
+
+    /// This iPhone is listed when its own address lies in the range, which says nothing about the network.
+    private var nobodyElseAnswered: Bool {
+        scan.isComplete && scan.devices.allSatisfy(\.observation.isSelf)
     }
 
     private func row(_ device: Device) -> some View {
@@ -239,6 +255,15 @@ struct RemoteScanView: View {
         let scanned = scan.subnet?.description ?? ""
         var lines = [String(localized: "Remote scan of \(scanned)")]
         if !scan.isComplete { lines.append(String(localized: scan.interruption)) }
+        if nobodyElseAnswered {
+            lines.append(String(localized: "Nobody answered. Is the VPN connected and the range right? Devices can also block requests."))
+        }
+        if scan.dnsServerSilent {
+            lines.append(String(localized: "The DNS server did not answer, so names are missing."))
+        }
+        if scan.dnsServerDenied {
+            lines.append(String(localized: "The DNS server is in your local network and iOS refuses access to it, so names are missing. Allow Local Network for AroundPing in Settings."))
+        }
         lines += scan.devices.map { device in
             var parts = [device.ip.description]
             if device.displayName != device.ip.description { parts.append(device.displayName) }
