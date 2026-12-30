@@ -125,7 +125,11 @@ final class ScreenshotTests: XCTestCase {
         server.tap()
         server.typeText(network + ".1\n")
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "remote.row.")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 30), "The remote scan found nothing")
+        // The list builds rows lazily; at large text sizes the results can start below the screen.
+        for _ in 0..<8 where !first.waitForExistence(timeout: 3) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(first.exists, "The remote scan found nothing")
         return first
     }
 
@@ -147,6 +151,13 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Stopped before the scan was complete."].exists, "The scan was stopped")
         keep(app, "light-tools-remote")
         audit(app, screen: "remote scan")
+
+        // Leaving the screen releases the scan: a new visit starts empty.
+        back(app)
+        reach("tools.remote", in: app).tap()
+        XCTAssertTrue(element("remote.range", in: app).waitForExistence(timeout: 5), "No remote scan")
+        XCTAssertFalse(first.exists, "Old results are still shown")
+        XCTAssertTrue(element("tool.action", in: app).label.contains("Start"), "A scan is still running")
     }
 
     /// Adds a port, removes one by swipe and resets, starting from the settings sheet.

@@ -19,6 +19,12 @@ import UIKit
     /// `Device` wants a network; this one is never stored.
     private var networkID = UUID()
 
+    // The screen owns the scan in @State, so popping it releases the object and ends the scan here.
+    // Not in onDisappear: that also runs when a result or another tab only covers the screen.
+    isolated deinit {
+        run.stop()
+    }
+
     func start(_ subnet: Subnet, dnsServer: String?, ports: [UInt16], with scanner: any NetworkScanning) {
         self.subnet = subnet
         networkID = UUID()
@@ -28,7 +34,7 @@ import UIKit
         dnsServerDenied = false
         isComplete = false
         stoppedInBackground = false
-        // Weak: a screen that is gone for good must not keep scanning.
+        // Weak, and held strongly only while one event is handled, so that nothing but the screen keeps the scan alive.
         run.start { [weak self] in
             for try await event in scanner.scanRemote(subnet, dnsServer: dnsServer, options: ScanOptions(ports: ports)) {
                 guard let self, !Task.isCancelled else { return }
@@ -73,18 +79,30 @@ struct RemoteScanView: View {
     private enum Field { case range, dns }
 
     @Environment(AppModel.self) private var model
-    @Environment(\.isPresented) private var isPresented
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @AppStorage(AppSettings.remoteRange) private var range = ""
     @AppStorage(AppSettings.remoteDNSServer) private var dnsServer = ""
     @State private var scan = RemoteScan()
     @State private var selected: IPv4?
     @FocusState private var focus: Field?
+    /// Counts scans, to bring the results into view once per start.
+    @State private var starts = 0
+
+    private static let statusID = "remote.status"
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                .onChange(of: starts) {
+                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.statusID, anchor: .top) }
+                }
+        }
+    }
+
+    private var list: some View {
         List {
             form
-            ErrorSection(error: scan.run.error)
             if let subnet = scan.subnet {
                 results(subnet)
             }
@@ -106,8 +124,6 @@ struct RemoteScanView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             scan.stopForBackground()
         }
-        // Also called when a result is opened or another tab is shown; only leaving the screen ends the scan.
-        .onDisappear { if !isPresented { scan.run.stop() } }
     }
 
     private var trimmedRange: String { range.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -190,20 +206,24 @@ struct RemoteScanView: View {
     @ViewBuilder
     private func results(_ scanned: Subnet) -> some View {
         Section {
-            if scan.run.isRunning {
-                ProgressView(value: scan.progress) {
-                    Text("\(scan.devices.count) devices found")
+            // A ForEach, because scrollTo finds its identifiers also before the lazy list has built the row.
+            ForEach([Self.statusID], id: \.self) { _ in
+                if scan.run.isRunning {
+                    ProgressView(value: scan.progress) {
+                        Text("\(scan.devices.count) devices found")
+                    }
+                } else {
+                    if let error = scan.run.error { ErrorRow(error: error) }
+                    // Said with results too: a stopped scan must not look complete.
+                    if scan.run.error == nil || !scan.devices.isEmpty {
+                        Text("\(scan.devices.count) devices found")
+                        if !scan.isComplete { Text(scan.interruption) }
+                    }
                 }
-            } else {
-                // Said with results too: a stopped scan must not look complete.
-                if scan.run.error == nil || !scan.devices.isEmpty {
-                    Text("\(scan.devices.count) devices found")
-                    if !scan.isComplete { Text(scan.interruption) }
-                }
-                if nobodyElseAnswered {
-                    Label("Nobody answered. Is the VPN connected and the range right? Devices can also block requests.",
-                          systemImage: "questionmark.circle")
-                }
+            }
+            if nobodyElseAnswered {
+                Label("Nobody answered. Is the VPN connected and the range right? Devices can also block requests.",
+                      systemImage: "questionmark.circle")
             }
             if scan.dnsServerDenied {
                 Label("The DNS server is in your local network and iOS refuses access to it, so names are missing. Allow Local Network for AroundPing in Settings.",
@@ -280,5 +300,6 @@ struct RemoteScanView: View {
         let server = trimmedDNSServer
         scan.start(subnet, dnsServer: server.isEmpty ? nil : server, ports: model.scanPorts,
                    with: model.services.scanner)
+        starts += 1
     }
 }
