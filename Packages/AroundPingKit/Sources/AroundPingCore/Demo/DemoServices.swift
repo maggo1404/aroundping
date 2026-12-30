@@ -64,31 +64,69 @@ private struct DemoScanner: NetworkScanning {
         demoStream { continuation in
             let number = await counter.next()
             let devices = number > 1 ? DemoHome.devices + [DemoHome.stranger] : DemoHome.devices
-            let steps = Double(devices.count * 2)
-            for (index, device) in devices.enumerated() {
-                try await pause(0.1)
-                continuation.yield(.observed(DeviceObservation(
-                    ip: device.ip, latency: device.latency, isGateway: device.isGateway, isSelf: device.isSelf)))
-                continuation.yield(.progress(Double(index + 1) / steps))
-            }
-            for (index, device) in devices.enumerated() {
-                try await pause(0.1)
-                var full = device
-                if !options.identifiesDevices {
-                    full.openPorts = []
-                    full.httpServer = nil
-                    full.httpTitle = nil
-                    full.upnp = nil
-                } else {
-                    // Like a real scan: only the listed ports are tried.
-                    let listed = Set(options.ports.prefix(PortCatalog.maximumScanPorts))
-                        .union((options.recheckedPorts[device.ip] ?? []).sorted().prefix(100))
-                    full.openPorts = device.openPorts.intersection(listed)
-                    full.probedPorts = listed
+            try await publish(devices, options: options, to: continuation)
+        }
+    }
+
+    func scanRemote(_ subnet: Subnet, dnsServer: String?,
+                    options: ScanOptions) -> AsyncThrowingStream<ScanEvent, any Error> {
+        demoStream { continuation in
+            guard case .success = RemoteRange.parse(subnet.description) else { throw NetworkToolError.invalidInput }
+            let silent = dnsServer?.trimmingCharacters(in: .whitespacesAndNewlines) == "192.0.2.1"
+            var devices = DemoRemote.devices(in: subnet)
+            if silent {
+                for index in devices.indices {
+                    devices[index].reverseDNSName = nil
+                    devices[index].netbiosName = nil
                 }
-                continuation.yield(.observed(full))
-                continuation.yield(.progress(0.5 + Double(index + 1) / steps))
             }
+            // One range is slow, so that a UI test can leave the screen while the scan runs.
+            let duration = subnet == DemoRemote.slowRange ? DemoRemote.slowDuration : nil
+            try await publish(devices, options: options, over: duration, to: continuation)
+            if silent, options.identifiesDevices { continuation.yield(.dnsServerSilent) }
+        }
+    }
+
+    /// Presence first, details afterwards. With a `duration`, the same is spread evenly over that time.
+    private func publish(_ devices: [DeviceObservation], options: ScanOptions, over duration: TimeInterval? = nil,
+                         to continuation: AsyncThrowingStream<ScanEvent, any Error>.Continuation) async throws {
+        let found = devices.map { device in
+            DeviceObservation(ip: device.ip, latency: device.latency, isGateway: device.isGateway, isSelf: device.isSelf)
+        }
+        let detailed = devices.map { device in
+            var full = device
+            if !options.identifiesDevices {
+                full.openPorts = []
+                full.httpServer = nil
+                full.httpTitle = nil
+                full.upnp = nil
+            } else {
+                // Like a real scan: only the listed ports are tried.
+                let listed = Set(options.ports.prefix(PortCatalog.maximumScanPorts))
+                    .union((options.recheckedPorts[device.ip] ?? []).sorted().prefix(100))
+                full.openPorts = device.openPorts.intersection(listed)
+                full.probedPorts = listed
+            }
+            return full
+        }
+        let observations = found + detailed
+        guard let duration else {
+            for (index, observation) in observations.enumerated() {
+                try await pause(0.1)
+                continuation.yield(.observed(observation))
+                continuation.yield(.progress(Double(index + 1) / Double(observations.count)))
+            }
+            return
+        }
+        let ticks = 90
+        var next = 0
+        for tick in 0...ticks {
+            while next < observations.count, next * ticks / observations.count <= tick {
+                continuation.yield(.observed(observations[next]))
+                next += 1
+            }
+            continuation.yield(.progress(Double(tick) / Double(ticks)))
+            if tick < ticks { try await pause(duration / Double(ticks)) }
         }
     }
 }

@@ -6,12 +6,15 @@ import Synchronization
 public struct LANScanner: NetworkScanning {
     private let makeProbes: @Sendable () -> ScanProbes
     private let timing: ScanTiming
+    private let remoteTiming: ScanTiming
     private let memory = DenialMemory()
     /// Advances with every identification pass. Starts anywhere, as most app launches see only one scan.
     private let turns = Counter(startingAt: Int.random(in: 0..<4))
 
     /// Ports that tell whether a host that ignores ping is there, most common first.
     static let presencePorts: [UInt16] = [80, 443, 62078, 445, 22, 7000, 8080]
+    /// For routed networks, where sleeping phones and speakers are rare but servers and Windows PCs are not.
+    static let remotePresencePorts: [UInt16] = [80, 443, 445, 22, 3389, 8080]
     static let webPorts: [UInt16] = [80, 443, 8080, 8443, 5000, 8000]
     /// Together with Bonjour this stays well below the 256 descriptors of an iOS process.
     private static let concurrency = 64
@@ -20,16 +23,28 @@ public struct LANScanner: NetworkScanning {
         self.init(timing: ScanTiming()) { ScanProbes.live() }
     }
 
-    init(timing: ScanTiming, makeProbes: @escaping @Sendable () -> ScanProbes) {
+    init(timing: ScanTiming, remoteTiming: ScanTiming = .remote, makeProbes: @escaping @Sendable () -> ScanProbes) {
         self.timing = timing
+        self.remoteTiming = remoteTiming
         self.makeProbes = makeProbes
     }
 
     public func scan(_ network: NetworkInfo, options: ScanOptions) -> AsyncThrowingStream<ScanEvent, any Error> {
+        stream { try await run(network, options: options, emit: $0) }
+    }
+
+    public func scanRemote(_ subnet: Subnet, dnsServer: String?,
+                           options: ScanOptions) -> AsyncThrowingStream<ScanEvent, any Error> {
+        stream { try await runRemote(subnet, dnsServer: dnsServer, options: options, emit: $0) }
+    }
+
+    private func stream(
+        _ work: @escaping @Sendable (@escaping @Sendable (ScanEvent) -> Void) async throws -> Void
+    ) -> AsyncThrowingStream<ScanEvent, any Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await run(network, options: options) { continuation.yield($0) }
+                    try await work { continuation.yield($0) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -39,12 +54,24 @@ public struct LANScanner: NetworkScanning {
         }
     }
 
+    /// What one scan looks at, and how.
+    private struct Area: Sendable {
+        var subnet: Subnet
+        var own: Set<IPv4>
+        /// Nil for remote networks.
+        var router: IPv4?
+        var targets: [IPv4]
+        var presencePorts: [UInt16]
+        var timing: ScanTiming
+        var naming: HostIdentifier.Naming
+    }
+
     private func run(_ network: NetworkInfo, options: ScanOptions,
                      emit: @escaping @Sendable (ScanEvent) -> Void) async throws {
         guard network.kind != .cellular else { throw NetworkToolError.noLocalNetwork }
         let probes = makeProbes()
         defer { probes.close() }
-        let store = EvidenceStore(network: network, emit: emit)
+        let store = EvidenceStore(gateway: network.gateway, own: [network.localIP], emit: emit)
         let limiter = DiscoveryLimiter(Self.concurrency)
         let hosts = HostPlan.hosts(in: network.subnet, around: network.localIP, maximumHosts: options.maximumHosts)
 
@@ -55,6 +82,13 @@ public struct LANScanner: NetworkScanning {
         var targets = hosts.filter { $0 != network.localIP }
         let router = network.gateway.flatMap { $0 != network.localIP && network.subnet.contains($0) ? $0 : nil }
         if let router, !targets.contains(router) { targets.append(router) }
+
+        let area = Area(
+            subnet: network.subnet, own: [network.localIP],
+            router: network.gateway.flatMap { $0 != network.localIP ? $0 : nil }, targets: targets,
+            presencePorts: Self.presencePorts, timing: timing,
+            naming: .link(resolver: network.gateway ?? network.dnsServers.lazy.compactMap { IPv4($0) }
+                .first { $0.isLocalNetworkAddress }))
 
         var bonjour = probes.bonjour()
         defer { bonjour.cancel() }
@@ -68,8 +102,7 @@ public struct LANScanner: NetworkScanning {
         var passes = 0
         while true {
             passes += 1
-            try await pass(network, options: options, targets: targets, router: router, bonjour: bonjour,
-                           probes: probes, store: store, limiter: limiter)
+            try await pass(area, options: options, bonjour: bonjour, probes: probes, store: store, limiter: limiter)
             if await store.remoteHostAnswered { break }
             // The prompt may only have appeared during the scan, whatever the browsers reported.
             verdict = try await access(probes, to: router ?? targets.first, gateway: router)
@@ -87,6 +120,57 @@ public struct LANScanner: NetworkScanning {
         await store.progress(1)
     }
 
+    private func runRemote(_ subnet: Subnet, dnsServer: String?, options: ScanOptions,
+                           emit: @escaping @Sendable (ScanEvent) -> Void) async throws {
+        guard case .success = RemoteRange.parse(subnet.description) else { throw NetworkToolError.invalidInput }
+        let probes = makeProbes()
+        defer { probes.close() }
+        let interfaces = probes.interfaces()
+        let attached = interfaces.filter(\.isLANCandidate).compactMap(\.subnet)
+        guard !attached.isEmpty || LocalNetwork.hasConnection(interfaces) else { throw NetworkToolError.offline }
+        // A carrier's address on the cellular interface may look like one of the range without belonging to it.
+        let own = Set(interfaces.filter { $0.isUp && !$0.isLoopback && !$0.name.hasPrefix("pdp_ip") }
+            .compactMap(\.ipv4).filter(subnet.contains))
+        let targets = HostPlan.hosts(in: subnet, around: own.min() ?? subnet.network, maximumHosts: options.maximumHosts)
+            .filter { !own.contains($0) }
+        // Only a directly connected network needs the local network permission. Elsewhere silence is just silence.
+        let witness = targets.first { ip in attached.contains { $0.contains(ip) } }
+
+        let store = EvidenceStore(gateway: nil, own: own, mayRepeat: witness != nil, emit: emit)
+        let limiter = DiscoveryLimiter(Self.concurrency)
+        await store.progress(0)
+        for ip in own.sorted() { await store.update(ip, answered: false) }
+
+        let entered = dnsServer.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        var server: String?
+        if let entered, options.identifiesDevices { server = await probes.resolveServer(entered) }
+        try Task.checkCancellation()
+        let timing = remoteTiming
+        let lookups = ReverseLookups(unusable: entered != nil && server == nil) { [server] ip in
+            await probes.reverse(ip, server, timing.dnsTimeout)
+        }
+        let area = Area(subnet: subnet, own: own, router: nil, targets: targets,
+                        presencePorts: Self.remotePresencePorts, timing: timing, naming: .routed(lookups))
+
+        _ = try await access(probes, to: witness, gateway: nil)
+        var passes = 0
+        while true {
+            passes += 1
+            try await pass(area, options: options, bonjour: nil, probes: probes, store: store, limiter: limiter)
+            if witness == nil { break }
+            if await store.remoteHostAnswered { break }
+            // The prompt may only have appeared during the scan.
+            guard try await access(probes, to: witness, gateway: nil) == .granted, passes == 1 else { break }
+            await store.repeatScan()
+        }
+        if witness != nil { memory.set(false) }
+        if entered != nil, options.identifiesDevices, await store.addresses.contains(where: { !own.contains($0) }),
+           await lookups.serverIsSilent {
+            emit(.dnsServerSilent)
+        }
+        await store.progress(1)
+    }
+
     /// Throws when iOS refuses the local network.
     private func access(_ probes: ScanProbes, to destination: IPv4?, gateway: IPv4?) async throws -> LocalAccess.Verdict {
         guard let destination else { return .reachable }
@@ -100,36 +184,38 @@ public struct LANScanner: NetworkScanning {
         return verdict
     }
 
-    private func pass(_ network: NetworkInfo, options: ScanOptions, targets: [IPv4], router: IPv4?,
-                      bonjour: BonjourHandle, probes: ScanProbes, store: EvidenceStore,
-                      limiter: DiscoveryLimiter) async throws {
-        let blocks = Double(max(1, (targets.count + 255) / 256))
+    private func pass(_ area: Area, options: ScanOptions, bonjour: BonjourHandle?, probes: ScanProbes,
+                      store: EvidenceStore, limiter: DiscoveryLimiter) async throws {
+        let timing = area.timing
+        let blocks = Double(max(1, (area.targets.count + 255) / 256))
         let start = ContinuousClock.now
-        let presenceEnd = start + .seconds(timing.presenceBudget * blocks)
+        let presenceEnd = start + .seconds(min(timing.presenceBudget * blocks, timing.presenceCap))
         let presenceShare = options.identifiesDevices ? 0.5 : 0.95
 
-        async let browsing: Void = collect(bonjour.hits, into: store, subnet: network.subnet)
+        async let browsing: Void = collect(bonjour?.hits, into: store, subnet: area.subnet)
 
-        await sweep(targets, probes: probes, store: store, share: presenceShare)
+        await sweep(area, probes: probes, store: store, share: presenceShare)
         try Task.checkCancellation()
-        await probePresence(targets, router: router, probes: probes, store: store, limiter: limiter, deadline: presenceEnd,
+        await probePresence(area, probes: probes, store: store, limiter: limiter, deadline: presenceEnd,
                             from: presenceShare * 0.3, to: presenceShare * 0.95)
         try Task.checkCancellation()
 
-        let browseEnd = start + .seconds(timing.browseDuration)
-        if ContinuousClock.now < browseEnd { try await Task.sleep(until: browseEnd, clock: .continuous) }
-        await bonjour.finish()
+        if let bonjour {
+            let browseEnd = start + .seconds(timing.browseDuration)
+            if ContinuousClock.now < browseEnd { try await Task.sleep(until: browseEnd, clock: .continuous) }
+            await bonjour.finish()
+        }
         await browsing
         await store.progress(presenceShare)
 
         if options.identifiesDevices {
-            await identify(network, options: options, probes: probes, store: store, limiter: limiter,
-                           from: presenceShare)
+            await identify(area, options: options, probes: probes, store: store, limiter: limiter, from: presenceShare)
         }
         try Task.checkCancellation()
     }
 
-    private func collect(_ hits: AsyncStream<BonjourHit>, into store: EvidenceStore, subnet: Subnet) async {
+    private func collect(_ hits: AsyncStream<BonjourHit>?, into store: EvidenceStore, subnet: Subnet) async {
+        guard let hits else { return }
         for await hit in hits where subnet.contains(hit.ip) {
             await store.update(hit.ip) { observation in
                 let service = hit.service
@@ -144,10 +230,11 @@ public struct LANScanner: NetworkScanning {
         }
     }
 
-    private func sweep(_ targets: [IPv4], probes: ScanProbes, store: EvidenceStore, share: Double) async {
+    private func sweep(_ area: Area, probes: ScanProbes, store: EvidenceStore, share: Double) async {
+        let targets = area.targets
         let wanted = Set(targets)
         var answered = 0
-        for await (ip, latency) in probes.sweep(targets, timing.pingTimeout) where wanted.contains(ip) {
+        for await (ip, latency) in probes.sweep(targets, area.timing.pingTimeout) where wanted.contains(ip) {
             await store.update(ip) { $0.latency = $0.latency ?? latency }
             answered += 1
             await store.progress(share * 0.3 * Double(answered) / Double(max(targets.count, 1)))
@@ -155,21 +242,23 @@ public struct LANScanner: NetworkScanning {
         await store.progress(share * 0.3)
     }
 
-    private func probePresence(_ targets: [IPv4], router: IPv4?, probes: ScanProbes, store: EvidenceStore,
+    private func probePresence(_ area: Area, probes: ScanProbes, store: EvidenceStore,
                                limiter: DiscoveryLimiter, deadline: ContinuousClock.Instant,
                                from: Double, to: Double) async {
+        let targets = area.targets
+        let router = area.router
         var silent: [IPv4] = []
         for ip in targets {
             if await store.observation(ip)?.latency == nil { silent.append(ip) }
         }
         // Port by port, so that the common ports reach every host even when time runs out.
-        var jobs = Self.presencePorts.flatMap { port in silent.map { (ip: $0, port: port) } }
+        var jobs = area.presencePorts.flatMap { port in silent.map { (ip: $0, port: port) } }
         // A router that filters everything else usually still serves DNS.
         if let router, silent.contains(router) { jobs.insert((ip: router, port: 53), at: 0) }
         let total = jobs.count
         let alive = AliveSet()
         let done = Counter()
-        let timeout = timing.tcpTimeout
+        let timeout = area.timing.tcpTimeout
         await discoveryForEach(jobs, width: Self.concurrency) { job in
             if ContinuousClock.now < deadline, !alive.contains(job.ip) {
                 let outcome = await limiter.run { await probes.tcp(job.ip, job.port, timeout) }
@@ -184,12 +273,13 @@ public struct LANScanner: NetworkScanning {
     }
 
     /// Names first for every host, then the slower port probes, so that a short budget still names devices.
-    private func identify(_ network: NetworkInfo, options: ScanOptions, probes: ScanProbes, store: EvidenceStore,
+    private func identify(_ area: Area, options: ScanOptions, probes: ScanProbes, store: EvidenceStore,
                           limiter: DiscoveryLimiter, from: Double) async {
+        let timing = area.timing
         // A silent router is still asked: it may answer UDP only.
-        var found = await store.addresses.filter { $0 != network.localIP }
-        if let router = network.gateway, router != network.localIP, !found.contains(router) { found.insert(router, at: 0) }
-        let hosts = Self.turned(found, router: network.gateway, turn: turns.next())
+        var found = await store.addresses.filter { !area.own.contains($0) }
+        if let router = area.router, !found.contains(router) { found.insert(router, at: 0) }
+        let hosts = Self.turned(found, router: area.router, turn: turns.next())
         let rounds = Self.rounds(for: options.ports)
         // A long port list earns more time per host, within the same cap. Devices that answer are done far sooner.
         let listed = Set(rounds.joined())
@@ -205,8 +295,7 @@ public struct LANScanner: NetworkScanning {
                          max(timing.identificationCap, timing.identificationBudget))
         let identifier = HostIdentifier(probes: probes, store: store, limiter: limiter,
                                         deadline: ContinuousClock.now + .seconds(budget),
-                                        resolver: network.gateway ?? network.dnsServers.lazy.compactMap { IPv4($0) }
-                                            .first { $0.isLocalNetworkAddress })
+                                        naming: area.naming, timing: timing)
         let total = max(hosts.count * (1 + rounds.count), 1)
         let done = Counter()
         let step: @Sendable () async -> Void = {

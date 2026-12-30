@@ -21,6 +21,8 @@ public enum ScanEvent: Sendable, Hashable {
     case progress(Double)
     /// Sent repeatedly for one address as evidence grows; each observation replaces the previous one.
     case observed(DeviceObservation)
+    /// Remote scans only, at most once: the DNS server the user entered gave no answer at all, so names are missing.
+    case dnsServerSilent
 }
 
 public struct ScanOptions: Sendable, Hashable {
@@ -59,6 +61,10 @@ public protocol NetworkInfoProviding: Sendable {
 public protocol NetworkScanning: Sendable {
     /// Finishes when the scan is complete. The observed devices are the ones online.
     func scan(_ network: NetworkInfo, options: ScanOptions) -> AsyncThrowingStream<ScanEvent, any Error>
+    /// Scans a network the phone is not part of but can reach, for example through a VPN or another router.
+    /// Nothing that needs the same link (Bonjour, multicast) is used. `dnsServer` is an address or host name asked for
+    /// the names; nil uses the system's DNS server. Throws `.invalidInput` for ranges `RemoteRange` does not accept.
+    func scanRemote(_ subnet: Subnet, dnsServer: String?, options: ScanOptions) -> AsyncThrowingStream<ScanEvent, any Error>
 }
 
 public protocol Pinging: Sendable {

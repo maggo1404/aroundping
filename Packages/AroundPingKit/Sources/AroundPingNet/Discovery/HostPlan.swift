@@ -23,6 +23,9 @@ enum HostPlan {
 }
 
 extension IPv4 {
+    /// 100.64.0.0/10, used by VPNs such as Tailscale.
+    var isSharedAddress: Bool { rawValue >> 22 == 0x6440_0000 >> 22 }
+
     /// Private or link-local, i.e. an address that can only belong to a device nearby.
     var isLocalNetworkAddress: Bool {
         let value = rawValue

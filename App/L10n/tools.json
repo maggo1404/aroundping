@@ -276,5 +276,41 @@
  "When looked up, iOS used the marked address for servers that offer both IPv4 and IPv6.": "Bei der Abfrage nutzte iOS die markierte Adresse für Server, die IPv4 und IPv6 anbieten.",
  "Which address iOS uses first could not be determined.": "Welche Adresse iOS bevorzugt nutzt, ließ sich nicht feststellen.",
  "These details belong to the %@ address.": "Diese Angaben gehören zur %@-Adresse.",
- "As of %@": "Stand %@"
+ "As of %@": "Stand %@",
+ "Remote Network": "Entferntes Netzwerk",
+ "Find devices in another network, for example over VPN": "Geräte in einem anderen Netz finden, zum Beispiel über VPN",
+ "IP Range": "IP-Bereich",
+ "For example 192.168.1.0/24": "Zum Beispiel 192.168.1.0/24",
+ "DNS Server (Optional)": "DNS-Server (optional)",
+ "Address or host name": "Adresse oder Hostname",
+ "The DNS server of the other network provides the device names. Without an entry, the normal DNS server is used.": "Der DNS-Server des anderen Netzes liefert die Gerätenamen. Ohne Eintrag wird der normale DNS-Server genutzt.",
+ "This iPhone must be able to reach the network, for example through a VPN or a route in your router. Only scan networks that are yours or that you may test.": "Dein iPhone muss das Netz erreichen können, zum Beispiel über ein VPN oder eine Route in deinem Router. Scanne nur Netze, die dir gehören oder die du prüfen darfst.",
+ "Enter an address and a prefix length, for example 192.168.1.0/24.": "Gib eine Adresse und eine Präfixlänge ein, zum Beispiel 192.168.1.0/24.",
+ "This range is too large. At most /22 (1024 addresses) can be scanned at once.": "Dieser Bereich ist zu groß. Auf einmal lassen sich höchstens /22 (1024 Adressen) scannen.",
+ "Only private ranges can be scanned: 10.x.x.x, 172.16–31.x.x, 192.168.x.x and 100.64–127.x.x.": "Es lassen sich nur private Bereiche scannen: 10.x.x.x, 172.16–31.x.x, 192.168.x.x und 100.64–127.x.x.",
+ "%lld devices found": {
+  "one": [
+   "%lld device found",
+   "%lld Gerät gefunden"
+  ],
+  "other": [
+   "%lld devices found",
+   "%lld Geräte gefunden"
+  ]
+ },
+ "Nobody answered. Is the VPN connected and the range right? Devices can also block requests.": "Niemand hat geantwortet. Ist das VPN verbunden und stimmt der Bereich? Geräte können Anfragen auch blockieren.",
+ "The DNS server did not answer, so names are missing.": "Der DNS-Server hat nicht geantwortet, deshalb fehlen die Namen.",
+ "This range includes the network you are in. The Devices tab finds more there.": "Dieser Bereich enthält das Netz, in dem du gerade bist. Der Tab „Geräte“ findet dort mehr.",
+ "Results for %@": "Ergebnisse für %@",
+ "These results are not saved. They are gone when you leave this screen.": "Diese Ergebnisse werden nicht gespeichert. Sie sind weg, sobald du diese Ansicht verlässt.",
+ "Remote scan of %@": "Scan des entfernten Netzes %@",
+ "No open port found among the checked ones.": "Unter den geprüften Ports ist keiner offen.",
+ "Page Title": "Seitentitel",
+ "Web Server": "Webserver",
+ "UPnP Name": "UPnP-Name",
+ "Web": "Web",
+ "Stopped because the app went to the background. The results are incomplete.": "Abgebrochen, weil die App in den Hintergrund ging. Die Ergebnisse sind unvollständig.",
+ "Enter an IP address or a host name without spaces, or leave the field empty.": "Gib eine IP-Adresse oder einen Hostnamen ohne Leerzeichen ein oder lass das Feld leer.",
+ "Ports have not been checked yet.": "Die Ports wurden noch nicht geprüft.",
+ "Ports were not checked.": "Die Ports wurden nicht geprüft."
 }

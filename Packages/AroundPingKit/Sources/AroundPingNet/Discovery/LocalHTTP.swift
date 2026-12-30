@@ -149,7 +149,7 @@ final class LocalHTTPClient: Sendable {
                         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
             let space = challenge.protectionSpace
             guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-                  let address = IPv4(space.host), address.isLocalNetworkAddress,
+                  let address = IPv4(space.host), address.isLocalNetworkAddress || address.isSharedAddress,
                   space.host == task.originalRequest?.url?.host
             else {
                 completionHandler(.performDefaultHandling, nil)

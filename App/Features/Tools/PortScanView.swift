@@ -28,8 +28,12 @@ struct PortScanView: View {
     @State private var target = ""
     @State private var run = ToolRun()
 
-    init(host: String = "") {
+    /// false for an address from another network, which must not be written onto a local device with the same one.
+    private let recordsResults: Bool
+
+    init(host: String = "", recordsResults: Bool = true) {
         _host = State(initialValue: host)
+        self.recordsResults = recordsResults
     }
 
     var body: some View {
@@ -149,7 +153,7 @@ struct PortScanView: View {
         target = host
         // Without the current network a stored address may belong to a different device.
         let network = model.network
-        let deviceID = network == nil ? nil : model.devices.first { $0.ip.description == host }?.id
+        let deviceID = network == nil || !recordsResults ? nil : model.devices.first { $0.ip.description == host }?.id
         run.start {
             var found = Set<UInt16>()
             var finished = false

@@ -22,6 +22,10 @@ struct ToolsView: View {
                     Text("Connection").readableHeader()
                 }
                 Section {
+                    link("Remote Network", "Find devices in another network, for example over VPN", "network",
+                         id: "tools.remote") {
+                        RemoteScanView()
+                    }
                     link("DNS Lookup", "Records behind a domain name", "magnifyingglass", id: "tools.dns") {
                         DNSLookupView()
                     }

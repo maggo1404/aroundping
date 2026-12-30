@@ -110,6 +110,45 @@ final class ScreenshotTests: XCTestCase {
         audit(app, screen: "subnet calculator")
     }
 
+    /// Fills in the remote scan on the tools tab, starts it and returns the first result's row.
+    @MainActor private func startRemoteScan(_ app: XCUIApplication, network: String = "10.20.30") -> XCUIElement {
+        open(tab: 3, in: app)
+        reach("tools.remote", in: app).tap()
+        let range = element("remote.range", in: app)
+        XCTAssertTrue(range.waitForExistence(timeout: 5), "No remote scan")
+        range.tap()
+        // /16 is six bits too large, so the hint is shown first.
+        range.typeText(network + ".0/16")
+        XCTAssertTrue(element("remote.problem", in: app).waitForExistence(timeout: 5), "No hint for a too large range")
+        range.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "24")
+        let server = reach("remote.dns", in: app)
+        server.tap()
+        server.typeText(network + ".1\n")
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "remote.row.")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "The remote scan found nothing")
+        return first
+    }
+
+    @MainActor func testRemoteScan() {
+        continueAfterFailure = true
+        let app = launch()
+        // The demo answers slowly for this range only, so there is time to move around while it runs.
+        let first = startRemoteScan(app, network: "10.20.40")
+        // Opening a result and changing tabs must not end a running scan.
+        reach(first, in: app).tap()
+        XCTAssertTrue(app.staticTexts["Addresses"].waitForExistence(timeout: 5), "No detail")
+        keep(app, "light-tools-remote-device")
+        back(app)
+        XCTAssertTrue(element("tool.action", in: app).label.contains("Stop"), "The scan is not running any more")
+        open(tab: 0, in: app)
+        open(tab: 3, in: app)
+        waitUntilFinished(app)
+        XCTAssertTrue(app.staticTexts["6 devices found"].exists, "The results are incomplete")
+        XCTAssertFalse(app.staticTexts["Stopped before the scan was complete."].exists, "The scan was stopped")
+        keep(app, "light-tools-remote")
+        audit(app, screen: "remote scan")
+    }
+
     /// Adds a port, removes one by swipe and resets, starting from the settings sheet.
     @MainActor private func editPortList(_ app: XCUIApplication) {
         element("settings.ports", in: app).tap()
@@ -213,6 +252,13 @@ final class ScreenshotTests: XCTestCase {
         ports.tap()
         XCTAssertTrue(element("ports.input", in: app).waitForExistence(timeout: 5), "No port list")
         keep(app, "german-ports")
+
+        // A new start instead of closing the sheet.
+        app.terminate()
+        let again = launch(["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"])
+        _ = startRemoteScan(again)
+        waitUntilFinished(again)
+        keep(again, "german-tools-remote")
     }
 
     /// Screenshots at a large text size, and proof that text follows the setting.
@@ -229,6 +275,9 @@ final class ScreenshotTests: XCTestCase {
             keep(app, "large-text-\(tab)")
         }
         let large = textHeights(in: app, shot: "large-text-security-result")
+        _ = startRemoteScan(app)
+        waitUntilFinished(app)
+        keep(app, "large-text-tools-remote")
 
         // Single-line button labels and the field with its 44 pt floor grow less than free text. The device row
         // gets taller from stacking alone (about 1.6 times), so it has to grow well beyond that.

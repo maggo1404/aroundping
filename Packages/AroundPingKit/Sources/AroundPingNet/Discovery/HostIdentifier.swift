@@ -7,8 +7,15 @@ struct HostIdentifier: Sendable {
     let store: EvidenceStore
     let limiter: DiscoveryLimiter
     let deadline: ContinuousClock.Instant
-    /// The router's DNS server knows the names it handed out by DHCP.
-    let resolver: IPv4?
+    let naming: Naming
+    let timing: ScanTiming
+
+    enum Naming: Sendable {
+        /// The router's DNS server knows the names it handed out by DHCP.
+        case link(resolver: IPv4?)
+        /// Across routers: names come from a DNS server, and multicast DNS responders ignore off-link queries.
+        case routed(ReverseLookups)
+    }
 
     /// The cheap questions: who are you?
     func names(_ ip: IPv4) async {
@@ -35,26 +42,39 @@ struct HostIdentifier: Sendable {
               let query = DNSMessage.query(id: id, name: name, type: .ptr, unicastResponse: unicastResponse),
               let bytes = await udp(server, port, query, timeout: 1),
               let message = DNSMessage(parsing: bytes), message.isResponse, message.id == id,
-              var value = message.answers.first(where: { $0.type == .ptr })?.value
+              let value = message.answers.first(where: { $0.type == .ptr })?.value
         else { return nil }
+        return Self.hostName(fromPointer: value)
+    }
+
+    static func hostName(fromPointer value: String) -> String? {
+        var value = value
         if value.hasSuffix(".") { value.removeLast() }
         return value.isEmpty || value.hasSuffix(".arpa") ? nil : String(value.prefix(255))
     }
 
     private func reverseDNS(_ ip: IPv4) async {
-        guard let resolver, let name = await pointerName(of: ip, server: resolver, port: 53, unicastResponse: false)
-        else { return }
+        let found: String?
+        switch naming {
+        case .link(let resolver):
+            guard let resolver else { return }
+            found = await pointerName(of: ip, server: resolver, port: 53, unicastResponse: false)
+        case .routed(let lookups):
+            found = await bounded { await lookups.name(of: ip) }
+        }
+        guard let name = found else { return }
         await store.update(ip) { $0.reverseDNSName = name }
     }
 
     private func multicastName(_ ip: IPv4) async {
-        guard let name = await pointerName(of: ip, server: ip, port: 5353, unicastResponse: true) else { return }
+        guard case .link = naming,
+              let name = await pointerName(of: ip, server: ip, port: 5353, unicastResponse: true) else { return }
         await store.update(ip) { $0.mdnsName = name }
     }
 
     private func netBIOS(_ ip: IPv4) async {
         let request = NetBIOS.statusRequest(id: .random(in: 1...UInt16.max))
-        guard let bytes = await udp(ip, NetBIOS.port, request, timeout: 0.8), let status = NetBIOS.parseStatus(bytes)
+        guard let bytes = await udp(ip, NetBIOS.port, request, timeout: timing.netbiosTimeout), let status = NetBIOS.parseStatus(bytes)
         else { return }
         await store.update(ip) {
             $0.netbiosName = status.name
@@ -63,11 +83,12 @@ struct HostIdentifier: Sendable {
     }
 
     private func ssdp(_ ip: IPv4) async {
-        guard let bytes = await udp(ip, SSDP.port, SSDP.searchRequest(host: ip), timeout: 1.2),
+        guard let bytes = await udp(ip, SSDP.port, SSDP.searchRequest(host: ip), timeout: timing.ssdpTimeout),
               let location = SSDP.parse(bytes)?.location, SSDP.isTrusted(location, device: ip)
         else { return }
         let probes = probes
-        guard let response = await bounded({ await probes.get(location, ip, UPnPXML.maximumBytes, 2) }),
+        let patience = timing.httpTimeout
+        guard let response = await bounded({ await probes.get(location, ip, UPnPXML.maximumBytes, patience) }),
               response.status == 200,
               let description = UPnPXML.description(from: response.body, location: location)
         else { return }
@@ -83,7 +104,8 @@ struct HostIdentifier: Sendable {
             for port in ports where !known.contains(port) {
                 group.addTask {
                     let probes = probes
-                    guard let outcome = await bounded({ await probes.tcp(ip, port, 0.6) }), !Task.isCancelled
+                    let patience = timing.identifyTCPTimeout
+                    guard let outcome = await bounded({ await probes.tcp(ip, port, patience) }), !Task.isCancelled
                     else { return nil }
                     return (port, outcome)
                 }
@@ -102,7 +124,8 @@ struct HostIdentifier: Sendable {
             let scheme = port == 443 || port == 8443 ? "https" : "http"
             guard let url = URL(string: "\(scheme)://\(ip):\(port)/") else { continue }
             let probes = probes
-            guard let response = await bounded({ await probes.get(url, ip, HTMLTitle.maximumBytes, 2) })
+            let patience = timing.httpTimeout
+            guard let response = await bounded({ await probes.get(url, ip, HTMLTitle.maximumBytes, patience) })
             else { continue }
             let server = response.server.map { String($0.prefix(128)) }
             // Error pages only say "404 Not Found", which is no name for a device.
@@ -115,4 +138,38 @@ struct HostIdentifier: Sendable {
             if title != nil { return }
         }
     }
+}
+
+/// Reverse lookups of one remote scan. A server that never replies is soon left alone, so that it costs no time.
+actor ReverseLookups {
+    private static let patience = 8
+    /// What the user entered could not be turned into an address.
+    private let unusable: Bool
+    private let ask: @Sendable (IPv4) async -> ReverseAnswer
+    private var replied = false
+    private var unanswered = 0
+
+    init(unusable: Bool = false, ask: @escaping @Sendable (IPv4) async -> ReverseAnswer) {
+        self.unusable = unusable
+        self.ask = ask
+    }
+
+    func name(of ip: IPv4) async -> String? {
+        guard !unusable, replied || unanswered < Self.patience else { return nil }
+        let answer = await ask(ip)
+        // A cancelled lookup says nothing about the server.
+        guard !Task.isCancelled else { return nil }
+        switch answer {
+        case .name(let name):
+            replied = true
+            return name
+        case .noName:
+            replied = true
+        case .silent:
+            unanswered += 1
+        }
+        return nil
+    }
+
+    var serverIsSilent: Bool { unusable || (!replied && unanswered > 0) }
 }

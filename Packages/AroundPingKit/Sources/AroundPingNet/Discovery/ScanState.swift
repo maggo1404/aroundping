@@ -3,7 +3,11 @@ import Foundation
 
 /// Merges the evidence about each address and publishes every change, in order.
 actor EvidenceStore {
-    private let network: NetworkInfo
+    private let gateway: IPv4?
+    /// The phone's own addresses inside the scanned range.
+    private let own: Set<IPv4>
+    /// Whether a silent pass may be followed by another one.
+    private let mayRepeat: Bool
     private let emit: @Sendable (ScanEvent) -> Void
     private var observations: [IPv4: DeviceObservation] = [:]
     private var fraction = -1.0
@@ -14,18 +18,20 @@ actor EvidenceStore {
     private var timedOut: [IPv4: Set<UInt16>] = [:]
     private(set) var remoteHostAnswered = false
 
-    init(network: NetworkInfo, emit: @escaping @Sendable (ScanEvent) -> Void) {
-        self.network = network
+    init(gateway: IPv4?, own: Set<IPv4>, mayRepeat: Bool = true, emit: @escaping @Sendable (ScanEvent) -> Void) {
+        self.gateway = gateway
+        self.own = own
+        self.mayRepeat = mayRepeat
         self.emit = emit
     }
 
     func update(_ ip: IPv4, answered: Bool = true, _ change: @Sendable (inout DeviceObservation) -> Void = { _ in }) {
         if answered {
             alive.insert(ip)
-            if ip != network.localIP { remoteHostAnswered = true }
+            if !own.contains(ip) { remoteHostAnswered = true }
         }
         let old = observations[ip]
-        var observation = old ?? DeviceObservation(ip: ip, isGateway: ip == network.gateway, isSelf: ip == network.localIP)
+        var observation = old ?? DeviceObservation(ip: ip, isGateway: ip == gateway, isSelf: own.contains(ip))
         change(&observation)
         if alive.contains(ip) { observation.probedPorts.formUnion(timedOut[ip] ?? []) }
         guard observation != old else { return }
@@ -69,7 +75,7 @@ actor EvidenceStore {
         if value < 1 {
             if base > 0 {
                 value = base + (1 - base) * value
-            } else if !remoteHostAnswered {
+            } else if mayRepeat, !remoteHostAnswered {
                 // Until someone answers, the scan may have to be repeated: leave room for that.
                 value *= 0.5
             }
