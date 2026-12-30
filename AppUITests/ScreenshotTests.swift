@@ -152,12 +152,19 @@ final class ScreenshotTests: XCTestCase {
         keep(app, "light-tools-remote")
         audit(app, screen: "remote scan")
 
-        // Leaving the screen releases the scan: a new visit starts empty.
-        back(app)
-        reach("tools.remote", in: app).tap()
-        XCTAssertTrue(element("remote.range", in: app).waitForExistence(timeout: 5), "No remote scan")
-        XCTAssertFalse(first.exists, "Old results are still shown")
-        XCTAssertTrue(element("tool.action", in: app).label.contains("Start"), "A scan is still running")
+        // A new visit starts empty, after a finished scan and after leaving a running one.
+        func visitAgain() {
+            back(app)
+            reach("tools.remote", in: app).tap()
+            XCTAssertTrue(element("remote.range", in: app).waitForExistence(timeout: 5), "No remote scan")
+            XCTAssertFalse(first.exists, "Old results are still shown")
+            XCTAssertTrue(element("tool.action", in: app).label.contains("Start"), "The new visit shows a running scan")
+        }
+        visitAgain()
+        // The slow range is remembered, so this is still running when the screen is left.
+        element("tool.action", in: app).tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "The second scan found nothing")
+        visitAgain()
     }
 
     /// Adds a port, removes one by swipe and resets, starting from the settings sheet.

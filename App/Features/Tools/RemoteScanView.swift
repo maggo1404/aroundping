@@ -75,7 +75,16 @@ import UIKit
     }
 }
 
+/// A shell without state. NavigationLink builds its destination with the list and keeps that value, so a screen
+/// with `@State` of its own used as the destination would keep its first `RemoteScan` alive after popping.
+/// Built in this body instead, the screen and its scan exist only while it is presented.
 struct RemoteScanView: View {
+    var body: some View {
+        RemoteScanScreen()
+    }
+}
+
+private struct RemoteScanScreen: View {
     private enum Field { case range, dns }
 
     @Environment(AppModel.self) private var model
@@ -95,7 +104,10 @@ struct RemoteScanView: View {
         ScrollViewReader { proxy in
             list
                 .onChange(of: starts) {
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.statusID, anchor: .top) }
+                    // One step later: on the first start the results do not exist yet in this update.
+                    Task {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.statusID, anchor: .top) }
+                    }
                 }
         }
     }
