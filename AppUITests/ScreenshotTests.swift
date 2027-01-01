@@ -143,7 +143,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Addresses"].waitForExistence(timeout: 5), "No detail")
         keep(app, "light-tools-remote-device")
         back(app)
-        XCTAssertTrue(element("tool.action", in: app).label.contains("Stop"), "The scan is not running any more")
+        // A slow runner may be done by now; either way the scan must not have been stopped.
+        XCTAssertFalse(text(beginning: "Stopped", in: app).exists, "Opening a result stopped the scan")
         open(tab: 0, in: app)
         open(tab: 3, in: app)
         waitUntilFinished(app)
@@ -167,6 +168,105 @@ final class ScreenshotTests: XCTestCase {
         visitAgain()
     }
 
+    @MainActor func testSavedScansAndRangeScan() {
+        continueAfterFailure = true
+        let app = launch()
+        _ = startRemoteScan(app)
+        waitUntilFinished(app)
+        saveScan(app)
+        keep(app, "light-remote-saved")
+        back(app)
+
+        let row = openSavedScan(app, shot: "light")
+        XCTAssertTrue(element("remote.row.10.20.30.1", in: app).waitForExistence(timeout: 5), "No stored results")
+        // The demo's repeated scan brings one new device and misses one.
+        element("tool.action", in: app).tap()
+        let changes = element("remote.changes", in: app)
+        XCTAssertTrue(changes.waitForExistence(timeout: 30), "The update reports no changes")
+        XCTAssertEqual(changes.label, "1 new, 1 not found")
+        keep(app, "light-remote-updated")
+        audit(app, screen: "saved scan")
+        back(app)
+
+        reach(row, in: app).swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        confirm(["Delete"], in: app.alerts.firstMatch)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 15), "The saved scan was not deleted")
+        back(app)
+
+        // A range with two ports of the user's own.
+        reach("tools.ports", in: app).tap()
+        let host = element("hostField", in: app)
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        host.typeText("192.168.178.0/24")
+        reach("ports.preset", in: app).tap()
+        app.buttons["Custom"].firstMatch.tap()
+        let ports = reach("ports.custom", in: app)
+        // At its end, to delete what is stored.
+        ports.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        ports.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "80,443")
+        XCTAssertTrue(text(beginning: "Addresses: 254 · Ports: 2", in: app).waitForExistence(timeout: 5), "No count")
+        element("tool.action", in: app).tap()
+        let found = element("ports.host.192.168.178.1", in: app)
+        XCTAssertTrue(found.waitForExistence(timeout: 20), "The router is not listed")
+        waitUntilFinished(app)
+        keep(app, "light-tools-range")
+        audit(app, screen: "range scan")
+        reach(found, in: app).tap()
+        XCTAssertTrue(element("hostField", in: app).waitForExistence(timeout: 5), "No scan of the single host")
+        back(app)
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "The range results are gone")
+    }
+
+    /// Taps a button of a dialog. A tap during its animation can get lost, so this waits until the button can be
+    /// hit and taps once more only if the dialog stays open.
+    @MainActor private func confirm(_ labels: [String], in container: XCUIElement) {
+        let button = container.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"),
+                                              object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, "No '\(labels)' in a dialog")
+        button.tap()
+        if !button.waitForNonExistence(timeout: 5) && button.isHittable { button.tap() }
+        XCTAssertTrue(button.waitForNonExistence(timeout: 10), "The dialog with '\(labels)' stays open")
+    }
+
+    /// Saves the finished remote scan on screen under the suggested name.
+    @MainActor private func saveScan(_ app: XCUIApplication) {
+        reach("remote.save", in: app).tap()
+        confirm(["Save", "Sichern"], in: app.alerts.firstMatch)
+        XCTAssertTrue(element("remote.updated", in: app).waitForExistence(timeout: 5), "The scan was not saved")
+    }
+
+    /// From the tools tab: screenshots the list and the saved scan and returns the list's row.
+    @MainActor private func openSavedScan(_ app: XCUIApplication, shot: String) -> XCUIElement {
+        reach("tools.remote", in: app).tap()
+        let row = element("saved.row.10.20.30.0/24", in: app)
+        reach(row, in: app)
+        keep(app, shot + "-saved-list")
+        row.tap()
+        XCTAssertTrue(element("remote.updated", in: app).waitForExistence(timeout: 5), "The saved scan does not open")
+        keep(app, shot + "-saved-scan")
+        return row
+    }
+
+    /// The saved scan and, through its shortcut, a port scan of its range.
+    @MainActor private func visitSavedScan(_ app: XCUIApplication, shot: String) {
+        saveScan(app)
+        back(app)
+        _ = openSavedScan(app, shot: shot)
+        reach("remote.portscan", in: app).tap()
+        let start = element("tool.action", in: app)
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "No port scan")
+        start.tap()
+        let found = element("ports.host.10.20.30.1", in: app)
+        for _ in 0..<8 where !found.waitForExistence(timeout: 3) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(found.exists, "The range scan found nothing")
+        keep(app, shot + "-tools-range")
+    }
+
     /// Adds a port, removes one by swipe and resets, starting from the settings sheet.
     @MainActor private func editPortList(_ app: XCUIApplication) {
         element("settings.ports", in: app).tap()
@@ -186,10 +286,10 @@ final class ScreenshotTests: XCTestCase {
 
         let reset = reach("ports.reset", in: app)
         reset.tap()
-        app.buttons["Reset"].firstMatch.tap()
+        confirm(["Reset"], in: app)
         // Disabled means the list is the default again. Swiping back up would drag the sheet closed.
         let isDefault = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: reset)
-        XCTAssertEqual(XCTWaiter.wait(for: [isDefault], timeout: 5), .completed, "The list was not reset")
+        XCTAssertEqual(XCTWaiter.wait(for: [isDefault], timeout: 15), .completed, "The list was not reset")
     }
 
     /// The screens the flows above do not pass.
@@ -213,7 +313,10 @@ final class ScreenshotTests: XCTestCase {
 
         open(tab: 3, in: app)
         openTool("tools.ports", host: "192.168.178.1", in: app)
-        XCTAssertTrue(app.staticTexts["Open Ports"].waitForExistence(timeout: 10), "No port scan result")
+        // The screen scrolls to the results, which can move their header out of sight.
+        let checked = app.staticTexts
+            .matching(NSPredicate(format: "label MATCHES %@", "[0-9]+ of [0-9]+ ports checked")).firstMatch
+        XCTAssertTrue(checked.waitForExistence(timeout: 10), "No port scan result")
         waitUntilFinished(app)
         keep(app, "light-tools-ports")
         audit(app, screen: "port scan")
@@ -277,6 +380,7 @@ final class ScreenshotTests: XCTestCase {
         _ = startRemoteScan(again)
         waitUntilFinished(again)
         keep(again, "german-tools-remote")
+        visitSavedScan(again, shot: "german")
     }
 
     /// Screenshots at a large text size, and proof that text follows the setting.
@@ -296,6 +400,7 @@ final class ScreenshotTests: XCTestCase {
         _ = startRemoteScan(app)
         waitUntilFinished(app)
         keep(app, "large-text-tools-remote")
+        visitSavedScan(app, shot: "large-text")
 
         // Single-line button labels and the field with its 44 pt floor grow less than free text. The device row
         // gets taller from stacking alone (about 1.6 times), so it has to grow well beyond that.

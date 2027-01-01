@@ -55,6 +55,10 @@ private actor DemoScanCounter {
         scans += 1
         return scans
     }
+
+    private var scanned: Set<Subnet> = []
+    /// Whether the range was scanned before.
+    func repeats(_ subnet: Subnet) -> Bool { !scanned.insert(subnet).inserted }
 }
 
 private struct DemoScanner: NetworkScanning {
@@ -73,7 +77,8 @@ private struct DemoScanner: NetworkScanning {
         demoStream { continuation in
             guard case .success = RemoteRange.parse(subnet.description) else { throw NetworkToolError.invalidInput }
             let silent = dnsServer?.trimmingCharacters(in: .whitespacesAndNewlines) == "192.0.2.1"
-            var devices = DemoRemote.devices(in: subnet)
+            var devices = await counter.repeats(subnet)
+                ? DemoRemote.changedDevices(in: subnet) : DemoRemote.devices(in: subnet)
             if silent {
                 for index in devices.indices {
                     devices[index].reverseDNSName = nil
@@ -187,6 +192,32 @@ private struct DemoPortScanner: PortScanning {
                                                     openPort: open.contains(port) ? port : nil, hostResponded: true))
             }
         }
+    }
+
+    func scan(range: AddressRange, ports: [UInt16],
+              timeout: TimeInterval) -> AsyncThrowingStream<RangePortScanProgress, any Error> {
+        demoStream { continuation in
+            let total = range.count * ports.count
+            guard total <= AddressRange.maximumProbes, !ports.contains(0) else { throw NetworkToolError.invalidInput }
+            let hosts = range.addresses.map { ($0, Self.device(at: $0)) }
+            let batch = max(total / 100, 1)
+            var completed = 0
+            for port in ports {
+                for (ip, device) in hosts {
+                    if completed % batch == 0 { try await pause(0.01) }
+                    completed += 1
+                    continuation.yield(RangePortScanProgress(
+                        completed: completed, total: total, ip: ip, port: port,
+                        isOpen: device?.openPorts.contains(port) == true, answered: device != nil))
+                }
+            }
+        }
+    }
+
+    /// The home network, and elsewhere what a remote scan of the surrounding /24 shows.
+    private static func device(at ip: IPv4) -> DeviceObservation? {
+        if DemoHome.network.subnet.contains(ip) { return DemoHome.devices.first { $0.ip == ip } }
+        return DemoRemote.devices(in: Subnet(containing: ip, prefix: 24)).first { $0.ip == ip }
     }
 }
 

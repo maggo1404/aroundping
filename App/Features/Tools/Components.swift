@@ -23,6 +23,10 @@ import UIKit
         }
     }
 
+    func clearError() {
+        error = nil
+    }
+
     func stop() {
         task?.cancel()
         task = nil

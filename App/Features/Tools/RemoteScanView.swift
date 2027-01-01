@@ -4,77 +4,6 @@ import Network
 import SwiftUI
 import UIKit
 
-/// One scan of a network the iPhone is not part of. Its results live only here and never reach the store,
-/// the device list, the history or notifications.
-@Observable final class RemoteScan {
-    let run = ToolRun()
-    /// Sorted by address.
-    private(set) var devices: [Device] = []
-    private(set) var subnet: Subnet?
-    private(set) var progress = 0.0
-    private(set) var dnsServerSilent = false
-    private(set) var dnsServerDenied = false
-    private(set) var isComplete = false
-    private(set) var stoppedInBackground = false
-    /// `Device` wants a network; this one is never stored.
-    private var networkID = UUID()
-
-    // The screen owns the scan in @State, so popping it releases the object and ends the scan here.
-    // Not in onDisappear: that also runs when a result or another tab only covers the screen.
-    isolated deinit {
-        run.stop()
-    }
-
-    func start(_ subnet: Subnet, dnsServer: String?, ports: [UInt16], with scanner: any NetworkScanning) {
-        self.subnet = subnet
-        networkID = UUID()
-        devices = []
-        progress = 0
-        dnsServerSilent = false
-        dnsServerDenied = false
-        isComplete = false
-        stoppedInBackground = false
-        // Weak, and held strongly only while one event is handled, so that nothing but the screen keeps the scan alive.
-        run.start { [weak self] in
-            for try await event in scanner.scanRemote(subnet, dnsServer: dnsServer, options: ScanOptions(ports: ports)) {
-                guard let self, !Task.isCancelled else { return }
-                switch event {
-                case .progress(let value): self.progress = min(max(value, 0), 1)
-                case .observed(let observation): self.add(observation)
-                case .dnsServerSilent: self.dnsServerSilent = true
-                case .dnsServerDenied: self.dnsServerDenied = true
-                }
-            }
-            if !Task.isCancelled { self?.isComplete = true }
-        }
-    }
-
-    func stopForBackground() {
-        guard run.isRunning else { return }
-        run.stop()
-        stoppedInBackground = true
-    }
-
-    /// Why an ended scan is not complete.
-    var interruption: LocalizedStringResource {
-        stoppedInBackground
-            ? LocalizedStringResource("Stopped because the app went to the background. The results are incomplete.")
-            : LocalizedStringResource("Stopped before the scan was complete.")
-    }
-
-    /// Each observation of an address replaces the previous one.
-    private func add(_ observation: DeviceObservation) {
-        var device = Device(networkID: networkID, observation: observation,
-                            identity: DeviceClassifier.identify(observation), firstSeen: .now, lastSeen: .now)
-        if let index = devices.firstIndex(where: { $0.ip == observation.ip }) {
-            device.id = devices[index].id
-            devices[index] = device
-        } else {
-            devices.insert(device, at: devices.firstIndex { $0.ip > observation.ip } ?? devices.endIndex)
-        }
-    }
-}
-
 /// A shell without state. NavigationLink builds its destination with the list and keeps that value, so a screen
 /// with `@State` of its own used as the destination would keep its first `RemoteScan` alive after popping.
 /// Built in this body instead, the screen and its scan exist only while it is presented.
@@ -84,6 +13,7 @@ struct RemoteScanView: View {
     }
 }
 
+/// The form with the saved scans, or with `opened` one saved scan.
 private struct RemoteScanScreen: View {
     private enum Field { case range, dns }
 
@@ -92,17 +22,31 @@ private struct RemoteScanScreen: View {
     @Environment(\.openURL) private var openURL
     @AppStorage(AppSettings.remoteRange) private var range = ""
     @AppStorage(AppSettings.remoteDNSServer) private var dnsServer = ""
-    @State private var scan = RemoteScan()
-    @State private var selected: IPv4?
+    @State private var scan: RemoteScan
+    @State private var selected: RemoteDeviceView.Selection?
     @FocusState private var focus: Field?
     /// Counts scans, to bring the results into view once per start.
     @State private var starts = 0
+    @State private var records: [SavedRemoteScan] = []
+    @State private var openedRecord: SavedRemoteScan?
+    @State private var renamed: SavedRemoteScan?
+    @State private var deleted: SavedRemoteScan?
+    @State private var isSaving = false
+    @State private var saveReplaces = false
+    @State private var name = ""
+
+    private let isOpened: Bool
 
     private static let statusID = "remote.status"
 
+    init(opened: SavedRemoteScan? = nil) {
+        isOpened = opened != nil
+        _scan = State(initialValue: RemoteScan(saved: opened))
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
-            list
+            screen
                 .onChange(of: starts) {
                     // One step later: on the first start the results do not exist yet in this update.
                     Task {
@@ -112,29 +56,111 @@ private struct RemoteScanScreen: View {
         }
     }
 
+    private var screen: some View {
+        list
+            .navigationDestination(item: $openedRecord) { RemoteScanScreen(opened: $0) }
+            .alert("Save Scan", isPresented: $isSaving) {
+                TextField("Name", text: $name)
+                Button("Save") {
+                    let name = trimmedName
+                    Task { await scan.save(name: name) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if saveReplaces {
+                    Text("A saved scan of this range already exists and is updated.")
+                } else {
+                    Text("Leave the name empty to use the range.")
+                }
+            }
+            .alert("Rename", isPresented: isPresented($renamed), presenting: renamed) { record in
+                TextField("Name", text: $name)
+                Button("Save") {
+                    let name = trimmedName
+                    change { try await model.store.renameSavedScan(record.id, to: name.isEmpty ? nil : name) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { record in
+                Text(verbatim: record.subnet.description)
+            }
+            .alert("Delete Saved Scan?", isPresented: isPresented($deleted), presenting: deleted) { record in
+                Button("Delete", role: .destructive) {
+                    change { try await model.store.deleteSavedScan(record.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { record in
+                Text("The saved results of “\(record.title)” are deleted from this iPhone.")
+            }
+    }
+
     private var list: some View {
         List {
-            form
+            if !isOpened { form }
             if let subnet = scan.subnet {
                 results(subnet)
+            }
+            if !isOpened && !records.isEmpty {
+                SavedScanList(scans: records) { record in
+                    focus = nil
+                    openedRecord = record
+                } rename: { record in
+                    name = record.name ?? ""
+                    renamed = record
+                } delete: { record in
+                    deleted = record
+                }
             }
         }
         .scrollDismissesKeyboard(.immediately)
         .labelStyle(AlignedLabelStyle())
-        .navigationTitle("Remote Network")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $selected) { ip in RemoteDeviceView(scan: scan, ip: ip) }
+        .navigationDestination(item: $selected) { selection in RemoteDeviceView(scan: scan, selection: selection) }
         .toolbar {
             if !scan.devices.isEmpty && !scan.run.isRunning { ResultActions(text: report) }
         }
         .safeAreaBar(edge: .bottom) {
-            PrimaryActionBar(title: "Start", symbol: "play.fill", isRunning: scan.run.isRunning,
-                             isDisabled: subnet == nil || !isDNSServerValid, identifier: "tool.action") {
-                if scan.run.isRunning { scan.run.stop() } else { start() }
+            PrimaryActionBar(title: isOpened ? "Update" : "Start", symbol: isOpened ? "arrow.clockwise" : "play.fill",
+                             isRunning: scan.run.isRunning,
+                             isDisabled: !isOpened && (subnet == nil || !isDNSServerValid), identifier: "tool.action") {
+                if scan.run.isRunning { scan.stop() } else { start() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             scan.stopForBackground()
+        }
+        // Also on the way back from an opened scan.
+        .onAppear { reload() }
+        .onChange(of: scan.revision) { reload() }
+    }
+
+    private var title: Text {
+        guard isOpened else { return Text("Remote Network") }
+        return Text(verbatim: scan.saved?.title ?? scan.subnet?.description ?? "")
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func isPresented(_ item: Binding<SavedRemoteScan?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+
+    private func reload() {
+        guard !isOpened else { return }
+        Task {
+            records = await model.store.savedScans()
+            scan.refresh(from: records)
+        }
+    }
+
+    private func change(_ work: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do {
+                try await work()
+            } catch {
+                model.storageProblem = .change
+            }
+            reload()
         }
     }
 
@@ -220,20 +246,10 @@ private struct RemoteScanScreen: View {
         Section {
             // A ForEach, because scrollTo finds its identifiers also before the lazy list has built the row.
             ForEach([Self.statusID], id: \.self) { _ in
-                if scan.run.isRunning {
-                    ProgressView(value: scan.progress) {
-                        Text("\(scan.devices.count) devices found")
-                    }
-                } else {
-                    if let error = scan.run.error { ErrorRow(error: error) }
-                    // Said with results too: a stopped scan must not look complete.
-                    if scan.run.error == nil || !scan.devices.isEmpty {
-                        Text("\(scan.devices.count) devices found")
-                        if !scan.isComplete { Text(scan.interruption) }
-                    }
-                }
+                status
             }
-            if nobodyElseAnswered {
+            actions(scanned)
+            if scan.nobodyElseAnswered {
                 Label("Nobody answered. Is the VPN connected and the range right? Devices can also block requests.",
                       systemImage: "questionmark.circle")
             }
@@ -251,27 +267,98 @@ private struct RemoteScanScreen: View {
                 Label("This range includes the network you are in. The Devices tab finds more there.",
                       systemImage: "info.circle")
             }
-            ForEach(scan.devices) { device in row(device) }
+            let new = Set(scan.saved?.newDevices.map(\.id) ?? [])
+            // A saved scan can hold a device that is gone and another one at its former address.
+            let shared = Set(Dictionary(grouping: scan.devices, by: \.ip).filter { $0.value.count > 1 }.keys)
+            ForEach(scan.devices) { device in
+                row(device, isNew: new.contains(device.id), sharesAddress: shared.contains(device.ip))
+            }
         } header: {
             Text("Results for \(scanned.description)").readableHeader()
         } footer: {
-            Text("These results are not saved. They are gone when you leave this screen.")
-                .foregroundStyle(Color.explanatory)
+            Group {
+                if scan.saved == nil {
+                    Text("These results are kept only if you save them.")
+                } else {
+                    Text("Saved on this iPhone. “Update” in the saved scan refreshes it.")
+                }
+            }
+            .foregroundStyle(Color.explanatory)
         }
     }
 
-    /// This iPhone is listed when its own address lies in the range, which says nothing about the network.
-    private var nobodyElseAnswered: Bool {
-        scan.isComplete && scan.devices.allSatisfy(\.observation.isSelf)
+    @ViewBuilder
+    private var status: some View {
+        if scan.run.isRunning {
+            ProgressView(value: scan.progress) {
+                Text("\(scan.found.count) devices found")
+            }
+        } else {
+            if let error = scan.run.error { ErrorRow(error: error) }
+            if let saved = scan.saved {
+                Text("Last updated \(saved.updatedText)")
+                    .accessibilityIdentifier("remote.updated")
+                Text("Devices: \(saved.devices.count)")
+                if saved.updated > saved.created {
+                    let missing = saved.devices.count(where: { !$0.isOnline })
+                    Text("\(saved.newDevices.count) new, \(missing) not found")
+                        .accessibilityIdentifier("remote.changes")
+                }
+                if scan.hasRun && !scan.isComplete {
+                    Text(scan.interruption)
+                } else if !saved.isComplete {
+                    Text("The last scan was stopped early, so the list may be incomplete.")
+                }
+                if scan.leftUnchanged {
+                    Text("Nobody answered, so the saved results are unchanged.")
+                        .accessibilityIdentifier("remote.unchanged")
+                }
+                if let server = saved.dnsServer {
+                    LabeledContent("DNS Server", explained: server)
+                }
+            } else if scan.run.error == nil || !scan.found.isEmpty {
+                // Said with results too: a stopped scan must not look complete.
+                Text("\(scan.found.count) devices found")
+                if !scan.isComplete { Text(scan.interruption) }
+            }
+        }
     }
 
-    private func row(_ device: Device) -> some View {
+    @ViewBuilder
+    private func actions(_ scanned: Subnet) -> some View {
+        if !scan.run.isRunning {
+            if scan.saved == nil {
+                // Nothing worth keeping when at most this iPhone was found.
+                if !scan.found.allSatisfy(\.observation.isSelf) {
+                    Button("Save Scan", systemImage: "square.and.arrow.down") { askForName() }
+                        .accessibilityIdentifier("remote.save")
+                }
+            } else {
+                NavigationLink {
+                    // Addresses of the other network; local devices may use the same ones.
+                    PortScanView(host: scanned.description, recordsResults: false)
+                } label: {
+                    Label("Scan Ports in This Range", systemImage: "door.left.hand.open")
+                }
+                .accessibilityIdentifier("remote.portscan")
+            }
+        }
+    }
+
+    private func askForName() {
+        focus = nil
+        name = ""
+        saveReplaces = records.contains { $0.subnet == scan.subnet && $0.dnsServer == scan.dnsServer }
+        isSaving = true
+    }
+
+    private func row(_ device: Device, isNew: Bool, sharesAddress: Bool) -> some View {
         Button {
             focus = nil
-            selected = device.ip
+            selected = RemoteDeviceView.Selection(id: device.id, ip: device.ip)
         } label: {
             HStack(spacing: Theme.Spacing.small) {
-                DeviceRow(device: device, isNew: false)
+                DeviceRow(device: device, isNew: isNew)
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.explanatory)
@@ -280,14 +367,22 @@ private struct RemoteScanScreen: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("remote.row.\(device.ip.description)")
+        .accessibilityIdentifier("remote.row.\(device.ip.description)" + (sharesAddress ? ".\(device.id.uuidString)" : ""))
     }
 
     private var report: String {
         let scanned = scan.subnet?.description ?? ""
         var lines = [String(localized: "Remote scan of \(scanned)")]
-        if !scan.isComplete { lines.append(String(localized: scan.interruption)) }
-        if nobodyElseAnswered {
+        if let saved = scan.saved {
+            if let name = saved.name { lines.append(name) }
+            lines.append(String(localized: "Last updated \(saved.updatedText)"))
+        }
+        if scan.hasRun && !scan.isComplete {
+            lines.append(String(localized: scan.interruption))
+        } else if scan.saved?.isComplete == false {
+            lines.append(String(localized: "The last scan was stopped early, so the list may be incomplete."))
+        }
+        if scan.nobodyElseAnswered {
             lines.append(String(localized: "Nobody answered. Is the VPN connected and the range right? Devices can also block requests."))
         }
         if scan.dnsServerSilent {
@@ -296,22 +391,32 @@ private struct RemoteScanScreen: View {
         if scan.dnsServerDenied {
             lines.append(String(localized: "The DNS server is in your local network and iOS refuses access to it, so names are missing. Allow Local Network for AroundPing in Settings."))
         }
+        let new = Set(scan.saved?.newDevices.map(\.id) ?? [])
         lines += scan.devices.map { device in
             var parts = [device.ip.description]
             if device.displayName != device.ip.description { parts.append(device.displayName) }
             if let vendor = device.identity.vendor, vendor != device.displayName { parts.append(vendor) }
-            if let latency = device.observation.latency { parts.append(Format.latency(latency)) }
+            if new.contains(device.id) { parts.append(String(localized: "New")) }
+            if !device.isOnline {
+                parts.append(String(localized: "Offline"))
+            } else if let latency = device.observation.latency {
+                parts.append(Format.latency(latency))
+            }
             return parts.joined(separator: "  ")
         }
         return lines.joined(separator: "\n")
     }
 
     private func start() {
-        guard let subnet, isDNSServerValid else { return }
         focus = nil
-        let server = trimmedDNSServer
-        scan.start(subnet, dnsServer: server.isEmpty ? nil : server, ports: model.scanPorts,
-                   with: model.services.scanner)
+        if isOpened {
+            guard let subnet = scan.subnet else { return }
+            scan.start(subnet, dnsServer: scan.dnsServer, model: model)
+        } else {
+            guard let subnet, isDNSServerValid else { return }
+            let server = trimmedDNSServer
+            scan.start(subnet, dnsServer: server.isEmpty ? nil : server, model: model)
+        }
         starts += 1
     }
 }

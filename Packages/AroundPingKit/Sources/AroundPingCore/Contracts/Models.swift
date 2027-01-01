@@ -202,6 +202,22 @@ public struct PortScanProgress: Hashable, Sendable {
     }
 }
 
+/// One step of a port scan over many addresses.
+public struct RangePortScanProgress: Hashable, Sendable {
+    public var completed: Int
+    public var total: Int
+    /// The address this step is about.
+    public var ip: IPv4
+    public var port: UInt16
+    public var isOpen: Bool
+    /// The port was open or refused, so the host is there.
+    public var answered: Bool
+    public init(completed: Int, total: Int, ip: IPv4, port: UInt16, isOpen: Bool, answered: Bool) {
+        self.completed = completed; self.total = total; self.ip = ip; self.port = port
+        self.isOpen = isOpen; self.answered = answered
+    }
+}
+
 public enum DNSRecordType: UInt16, Sendable, CaseIterable, Codable {
     case a = 1, ns = 2, cname = 5, soa = 6, ptr = 12, mx = 15, txt = 16, aaaa = 28, srv = 33, caa = 257
     public var label: String {

@@ -1,16 +1,21 @@
 import AroundPingCore
 import SwiftUI
 
-/// What a remote scan found out about one address.
+/// What a remote scan found out about one device.
 struct RemoteDeviceView: View {
+    struct Selection: Hashable {
+        var id: Device.ID
+        var ip: IPv4
+    }
+
     let scan: RemoteScan
-    let ip: IPv4
+    let selection: Selection
 
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Group {
-            if let device = scan.devices.first(where: { $0.ip == ip }) {
+            if let device {
                 content(device)
             } else {
                 ContentUnavailableView("Device Not Found", systemImage: "questionmark.circle")
@@ -19,9 +24,20 @@ struct RemoteDeviceView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// The selected entry. A merge can replace the id of a fresh result with the saved one: then whoever is
+    /// at the address now.
+    private var device: Device? {
+        let devices = scan.devices
+        return devices.first { $0.id == selection.id }
+            ?? devices.filter { $0.ip == selection.ip && $0.isOnline }.max { $0.lastSeen < $1.lastSeen }
+    }
+
     private func content(_ device: Device) -> some View {
         List {
             Section {
+                if !device.isOnline {
+                    Label("Not found in the last scan. This is what was seen before.", systemImage: "moon.zzz")
+                }
                 LabeledContent("Type") {
                     Label { Text(device.type.title) } icon: {
                         Image(systemName: device.type.symbol).foregroundStyle(Theme.accent)
