@@ -105,4 +105,18 @@ enum DemoRemote {
             device(30, 0.063, "camera", ports: [80, 554]),
         ].filter { $0.0 <= last - first }.map(\.1)
     }
+
+    /// What a later scan of the same range finds: the last device is gone and a new one has joined.
+    static func changedDevices(in subnet: Subnet) -> [DeviceObservation] {
+        let before = devices(in: subnet)
+        let spare: UInt32 = subnet.prefix < 31 ? 1 : 0
+        let first = subnet.network.rawValue + spare
+        let span = subnet.broadcast.rawValue - spare - first
+        let used = Set(before.map { $0.ip.rawValue - first })
+        guard let offset = ([41] + Array(0...min(span, 40))).first(where: { $0 <= span && !used.contains($0) })
+        else { return before }
+        let joined = DeviceObservation(ip: IPv4(rawValue: first + offset), latency: 0.071,
+                                       reverseDNSName: "laptop-guest.office.example", openPorts: [22])
+        return (before.dropLast() + [joined]).sorted { $0.ip < $1.ip }
+    }
 }

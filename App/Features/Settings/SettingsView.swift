@@ -59,7 +59,7 @@ struct SettingsView: View {
                                 Task { await model.eraseAll() }
                             }
                         } message: {
-                            Text("Networks, devices, history and speed tests are deleted from this iPhone. You can’t undo this.")
+                            Text("Networks, devices, history, saved scans and speed tests are deleted from this iPhone. You can’t undo this.")
                         }
                 }
             }

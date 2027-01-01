@@ -143,7 +143,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Addresses"].waitForExistence(timeout: 5), "No detail")
         keep(app, "light-tools-remote-device")
         back(app)
-        XCTAssertTrue(element("tool.action", in: app).label.contains("Stop"), "The scan is not running any more")
+        // A slow runner may be done by now; either way the scan must not have been stopped.
+        XCTAssertFalse(text(beginning: "Stopped", in: app).exists, "Opening a result stopped the scan")
         open(tab: 0, in: app)
         open(tab: 3, in: app)
         waitUntilFinished(app)
@@ -165,6 +166,97 @@ final class ScreenshotTests: XCTestCase {
         element("tool.action", in: app).tap()
         XCTAssertTrue(first.waitForExistence(timeout: 10), "The second scan found nothing")
         visitAgain()
+    }
+
+    @MainActor func testSavedScansAndRangeScan() {
+        continueAfterFailure = true
+        let app = launch()
+        _ = startRemoteScan(app)
+        waitUntilFinished(app)
+        saveScan(app)
+        keep(app, "light-remote-saved")
+        back(app)
+
+        let row = openSavedScan(app, shot: "light")
+        XCTAssertTrue(element("remote.row.10.20.30.1", in: app).waitForExistence(timeout: 5), "No stored results")
+        // The demo's repeated scan brings one new device and misses one.
+        element("tool.action", in: app).tap()
+        let changes = element("remote.changes", in: app)
+        XCTAssertTrue(changes.waitForExistence(timeout: 30), "The update reports no changes")
+        XCTAssertEqual(changes.label, "1 new, 1 not found")
+        keep(app, "light-remote-updated")
+        audit(app, screen: "saved scan")
+        back(app)
+
+        reach(row, in: app).swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "No confirmation")
+        confirm.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The saved scan was not deleted")
+        back(app)
+
+        // A range with two ports of the user's own.
+        reach("tools.ports", in: app).tap()
+        let host = element("hostField", in: app)
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        host.typeText("192.168.178.0/24")
+        reach("ports.preset", in: app).tap()
+        app.buttons["Custom"].firstMatch.tap()
+        let ports = reach("ports.custom", in: app)
+        // At its end, to delete what is stored.
+        ports.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        ports.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "80,443")
+        XCTAssertTrue(text(beginning: "Addresses: 254 · Ports: 2", in: app).waitForExistence(timeout: 5), "No count")
+        element("tool.action", in: app).tap()
+        let found = element("ports.host.192.168.178.1", in: app)
+        XCTAssertTrue(found.waitForExistence(timeout: 20), "The router is not listed")
+        waitUntilFinished(app)
+        keep(app, "light-tools-range")
+        audit(app, screen: "range scan")
+        reach(found, in: app).tap()
+        XCTAssertTrue(element("hostField", in: app).waitForExistence(timeout: 5), "No scan of the single host")
+        back(app)
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "The range results are gone")
+    }
+
+    /// Saves the finished remote scan on screen under the suggested name.
+    @MainActor private func saveScan(_ app: XCUIApplication) {
+        reach("remote.save", in: app).tap()
+        let save = app.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Sichern"])).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "No question for a name")
+        save.tap()
+        XCTAssertTrue(element("remote.updated", in: app).waitForExistence(timeout: 5), "The scan was not saved")
+    }
+
+    /// From the tools tab: screenshots the list and the saved scan and returns the list's row.
+    @MainActor private func openSavedScan(_ app: XCUIApplication, shot: String) -> XCUIElement {
+        reach("tools.remote", in: app).tap()
+        let row = element("saved.row.10.20.30.0/24", in: app)
+        reach(row, in: app)
+        keep(app, shot + "-saved-list")
+        row.tap()
+        XCTAssertTrue(element("remote.updated", in: app).waitForExistence(timeout: 5), "The saved scan does not open")
+        keep(app, shot + "-saved-scan")
+        return row
+    }
+
+    /// The saved scan and, through its shortcut, a port scan of its range.
+    @MainActor private func visitSavedScan(_ app: XCUIApplication, shot: String) {
+        saveScan(app)
+        back(app)
+        _ = openSavedScan(app, shot: shot)
+        reach("remote.portscan", in: app).tap()
+        let start = element("tool.action", in: app)
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "No port scan")
+        start.tap()
+        let found = element("ports.host.10.20.30.1", in: app)
+        for _ in 0..<8 where !found.waitForExistence(timeout: 3) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(found.exists, "The range scan found nothing")
+        keep(app, shot + "-tools-range")
     }
 
     /// Adds a port, removes one by swipe and resets, starting from the settings sheet.
@@ -277,6 +369,7 @@ final class ScreenshotTests: XCTestCase {
         _ = startRemoteScan(again)
         waitUntilFinished(again)
         keep(again, "german-tools-remote")
+        visitSavedScan(again, shot: "german")
     }
 
     /// Screenshots at a large text size, and proof that text follows the setting.
@@ -296,6 +389,7 @@ final class ScreenshotTests: XCTestCase {
         _ = startRemoteScan(app)
         waitUntilFinished(app)
         keep(app, "large-text-tools-remote")
+        visitSavedScan(app, shot: "large-text")
 
         // Single-line button labels and the field with its 44 pt floor grow less than free text. The device row
         // gets taller from stacking alone (about 1.6 times), so it has to grow well beyond that.

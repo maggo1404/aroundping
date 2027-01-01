@@ -22,6 +22,9 @@ struct RemoteDeviceView: View {
     private func content(_ device: Device) -> some View {
         List {
             Section {
+                if !device.isOnline {
+                    Label("Not found in the last scan. This is what was seen before.", systemImage: "moon.zzz")
+                }
                 LabeledContent("Type") {
                     Label { Text(device.type.title) } icon: {
                         Image(systemName: device.type.symbol).foregroundStyle(Theme.accent)

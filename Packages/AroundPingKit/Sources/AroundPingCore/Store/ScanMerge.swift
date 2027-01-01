@@ -1,0 +1,84 @@
+import Foundation
+
+/// Brings the devices of a saved remote scan up to date. The evidence rules are those of `DataStore`.
+enum ScanMerge {
+    static func devices(_ old: [Device], with found: [Device], isComplete: Bool, at date: Date) -> [Device] {
+        // One entry per address; a later observation replaces an earlier one.
+        let new = Dictionary(found.map { ($0.ip, $0) }, uniquingKeysWith: { _, last in last }).values.sorted { $0.ip < $1.ip }
+        let oldNames = old.map { names($0.observation) }
+        let newNames = new.map { names($0.observation) }
+        // A name that several devices share identifies none of them.
+        func counts(_ sets: [Set<String>]) -> [String: Int] {
+            sets.reduce(into: [:]) { result, set in for name in set { result[name, default: 0] += 1 } }
+        }
+        let oldCounts = counts(oldNames), newCounts = counts(newNames)
+        var match: [Int: Int] = [:]
+        var taken: Set<Int> = []
+
+        /// Pairs each new device with at most one old one, preferring the same address and what was seen last.
+        func pass(_ fits: (_ old: Int, _ new: Int) -> Bool) {
+            for n in new.indices where match[n] == nil {
+                let candidates = old.indices.filter {
+                    !taken.contains($0) && old[$0].observation.isSelf == new[n].observation.isSelf && fits($0, n)
+                }
+                let best = candidates.max {
+                    (old[$0].ip == new[n].ip ? 1 : 0, old[$0].lastSeen) < (old[$1].ip == new[n].ip ? 1 : 0, old[$1].lastSeen)
+                }
+                if let best {
+                    match[n] = best
+                    taken.insert(best)
+                }
+            }
+        }
+        func compatible(_ o: Int, _ n: Int) -> Bool {
+            let known = [old[o].observation.mac, old[o].customMAC].compactMap { $0 }
+            guard let mac = new[n].observation.mac, !known.isEmpty else { return true }
+            return known.contains(mac)
+        }
+        // The phone is only ever the phone.
+        pass { o, _ in old[o].observation.isSelf }
+        pass { o, n in
+            guard let mac = new[n].observation.mac else { return false }
+            return old[o].observation.mac == mac || old[o].customMAC == mac
+        }
+        pass { o, n in old[o].ip == new[n].ip && compatible(o, n) && !oldNames[o].isDisjoint(with: newNames[n]) }
+        // Before the bare address: a device that moved must not lose its entry to whoever took its address.
+        pass { o, n in
+            compatible(o, n) && oldNames[o].contains { oldCounts[$0] == 1 && newCounts[$0] == 1 && newNames[n].contains($0) }
+        }
+        pass { o, n in old[o].ip == new[n].ip && compatible(o, n) }
+
+        var result = new.indices.map { n in
+            guard let o = match[n] else {
+                var device = new[n]
+                device.firstSeen = date
+                device.lastSeen = date
+                device.isOnline = true
+                return device
+            }
+            var device = old[o]
+            device.observation = DataStore.merged(old[o].observation, new[n].observation)
+            device.identity = DeviceClassifier.identify(device.observation)
+            device.isOnline = true
+            device.lastSeen = date
+            return device
+        }
+        for o in old.indices where !taken.contains(o) {
+            var device = old[o]
+            if isComplete { device.isOnline = false }
+            result.append(device)
+        }
+        return result.sorted { ($0.ip, $0.firstSeen) < ($1.ip, $1.firstSeen) }
+    }
+
+    /// Names that belong to one machine. DNS names count here: across routers they are often the only ones.
+    private static func names(_ o: DeviceObservation) -> Set<String> {
+        var names = DataStore.uniqueNames(o).filter { !$0.hasPrefix("upnp:") }
+        if var name = o.reverseDNSName?.lowercased(), !name.isEmpty {
+            if name.hasSuffix(".") { name.removeLast() }
+            let label = String(name.prefix { $0 != "." })
+            if !DataStore.isGeneric(label) { names.insert("dns:" + name) }
+        }
+        return names
+    }
+}

@@ -14,7 +14,7 @@ public actor DataStore {
     private static let scanTimeout: TimeInterval = 300
 
     private enum File: String, CaseIterable {
-        case networks, devices, events, speedTests, state
+        case networks, devices, events, speedTests, state, savedScans
         var name: String { rawValue + ".json" }
     }
 
@@ -56,6 +56,7 @@ public actor DataStore {
     private var eventList: [NetworkEvent] = []
     private var speedList: [SpeedTestResult] = []
     private var state = State()
+    private var scanList: [SavedRemoteScan] = []
     private var claims: [UUID: [IPv4: Claim]] = [:]
     private var lastRecord: [UUID: Date] = [:]
     /// Normalised names per device; matching compares every device, far too often to derive them anew.
@@ -87,6 +88,7 @@ public actor DataStore {
         let events: [NetworkEvent] = load(.events, [])
         var state = load(.state, State())
         speedList = load(.speedTests, [])
+        scanList = load(.savedScans, [])
         let repaired = Self.repair(corrupt, networks: &networks, devices: &devices, state: &state)
         networkList = networks
         deviceList = devices
@@ -166,6 +168,7 @@ public actor DataStore {
         retry(.events, &eventList, empty: [])
         retry(.speedTests, &speedList, empty: [])
         retry(.state, &state, empty: State())
+        retry(.savedScans, &scanList, empty: [])
         let repaired = Self.repair(corrupt, networks: &networkList, devices: &deviceList, state: &state)
         if repaired.contains(.networks) { try? write(.networks, networkList) }
         if repaired.contains(.state) { try? write(.state, state) }
@@ -191,6 +194,39 @@ public actor DataStore {
     public func speedTests() -> [SpeedTestResult] {
         retryUnreadable()
         return speedList
+    }
+
+    // MARK: Saved remote scans
+
+    public func savedScans() -> [SavedRemoteScan] {
+        retryUnreadable()
+        return scanList.sorted { $0.updated > $1.updated }
+    }
+
+    /// Inserts the scan, or replaces the one with the same identifier.
+    public func save(_ scan: SavedRemoteScan) throws {
+        retryUnreadable()
+        try replaceSavedScans(scanList.filter { $0.id != scan.id } + [scan])
+    }
+
+    public func renameSavedScan(_ id: UUID, to name: String?) throws {
+        retryUnreadable()
+        var scans = scanList
+        guard let index = scans.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        scans[index].name = trimmed?.isEmpty == false ? trimmed : nil
+        try replaceSavedScans(scans)
+    }
+
+    public func deleteSavedScan(_ id: UUID) throws {
+        retryUnreadable()
+        try replaceSavedScans(scanList.filter { $0.id != id })
+    }
+
+    /// Memory follows only once the file is written.
+    private func replaceSavedScans(_ scans: [SavedRemoteScan]) throws {
+        try write(.savedScans, scans)
+        scanList = scans
     }
 
     // MARK: Scanning
@@ -379,7 +415,7 @@ public actor DataStore {
         deviceList.append(device)
         remember(o.mac, for: device.id)
         if !isFirst, !o.isSelf { state.pending[device.id] = [.newDevice] }
-        let proof: Proof = o.isSelf ? .ownPhone : o.mac != nil ? .hardware : uniqueNames(o).isEmpty ? .address : .name
+        let proof: Proof = o.isSelf ? .ownPhone : o.mac != nil ? .hardware : Self.uniqueNames(o).isEmpty ? .address : .name
         claims[network, default: [:]][o.ip] = Claim(observation: o, deviceID: device.id, proof: proof)
         return device
     }
@@ -398,7 +434,7 @@ public actor DataStore {
         remember(o.mac, for: id)
         if device.ip != o.ip { state.pending[id, default: []].insert(.addressChanged) }
         if !device.isOnline { state.pending[id, default: []].insert(.cameOnline) }
-        device.observation = merged(before.observation, o)
+        device.observation = Self.merged(before.observation, o)
         device.identity = DeviceClassifier.identify(device.observation)
         device.isOnline = true
         device.lastSeen = date
@@ -416,23 +452,23 @@ public actor DataStore {
     }
 
     /// A presence check carries little evidence and must not erase what an earlier full scan learned.
-    private func merged(_ old: DeviceObservation, _ new: DeviceObservation) -> DeviceObservation {
+    static func merged(_ old: DeviceObservation, _ new: DeviceObservation) -> DeviceObservation {
         var result = new
         result.latency = new.latency ?? old.latency
         result.reverseDNSName = new.reverseDNSName ?? old.reverseDNSName
         result.mdnsName = new.mdnsName ?? old.mdnsName
         result.netbiosName = new.netbiosName ?? old.netbiosName
         result.mac = new.mac ?? old.mac
-        let present = Set(new.services.map(Self.key))
+        let present = Set(new.services.map(key))
         let remembered = old.services.filter { service in
-            !present.contains(Self.key(service)) && !new.services.contains { Self.renamed(service, to: $0) }
+            !present.contains(key(service)) && !new.services.contains { renamed(service, to: $0) }
         }
         // Current services come first, so that they name the device.
-        let sorted = { (services: [DiscoveredService]) in services.sorted { Self.key($0) < Self.key($1) } }
-        result.services = Array((sorted(new.services) + sorted(remembered)).prefix(Self.serviceLimit))
-        result.openPorts = Self.mergedPorts(old.openPorts, probed: new.probedPorts, open: new.openPorts)
+        let sorted = { (services: [DiscoveredService]) in services.sorted { key($0) < key($1) } }
+        result.services = Array((sorted(new.services) + sorted(remembered)).prefix(serviceLimit))
+        result.openPorts = mergedPorts(old.openPorts, probed: new.probedPorts, open: new.openPorts)
         // A media server running on the device must not replace what the device says about itself.
-        let addOnOnly = Self.isAddOn(new.upnp) && old.upnp != nil && !Self.isAddOn(old.upnp)
+        let addOnOnly = isAddOn(new.upnp) && old.upnp != nil && !isAddOn(old.upnp)
         result.upnp = addOnOnly ? old.upnp : new.upnp ?? old.upnp
         result.httpServer = new.httpServer ?? old.httpServer
         result.httpTitle = new.httpTitle ?? old.httpTitle
@@ -479,7 +515,7 @@ public actor DataStore {
             let same = candidates.filter { observed($0).contains(mac) || deviceList[$0].customMAC == mac }
             if let index = same.first(where: { deviceList[$0].ip == o.ip }) ?? latest(same) { return (index, .hardware) }
         }
-        let names = uniqueNames(o)
+        let names = Self.uniqueNames(o)
         // Address and host name together outweigh a differing hardware address: protocols disagree about it.
         // UPnP names are model names ("Samsung TV"), too weak for that.
         let hostNames = names.filter { !$0.hasPrefix("upnp:") }
@@ -520,21 +556,23 @@ public actor DataStore {
         let o = device.observation
         let source = [o.mdnsName, o.netbiosName, o.upnp?.friendlyName]
         if let cached = nameCache[device.id], cached.source == source { return cached.names }
-        let names = uniqueNames(o)
+        let names = Self.uniqueNames(o)
         nameCache[device.id] = (source, names)
         return names
     }
 
-    private func hostNames(_ o: DeviceObservation) -> [String?] {
+    private static func hostNames(_ o: DeviceObservation) -> [String?] {
         [DeviceClassifier.hostName(o.mdnsName), DeviceClassifier.hostName(o.netbiosName, unescaping: false)]
             .map { $0?.lowercased() }
     }
 
-    private func uniqueNames(_ o: DeviceObservation) -> Set<String> {
+    static func isGeneric(_ name: String) -> Bool { genericNames.contains(baseName(name)) }
+
+    static func uniqueNames(_ o: DeviceObservation) -> Set<String> {
         var names: Set<String> = []
         let upnp = DeviceClassifier.hostName(o.upnp?.friendlyName, unescaping: false)?.lowercased()
         for (prefix, name) in zip(["mdns", "netbios", "upnp"], hostNames(o) + [upnp]) {
-            guard let name, !Self.genericNames.contains(Self.baseName(name)) else { continue }
+            guard let name, !isGeneric(name) else { continue }
             names.insert("\(prefix):\(name)")
         }
         return names
@@ -562,7 +600,7 @@ public actor DataStore {
             return true
         }
         if let a = DeviceClassifier.appleKind(old), let b = DeviceClassifier.appleKind(new), a != b { return true }
-        for (a, b) in zip(hostNames(old), hostNames(new)) {
+        for (a, b) in zip(Self.hostNames(old), Self.hostNames(new)) {
             if let a, let b { return Self.baseName(a) != Self.baseName(b) }
         }
         return false
@@ -657,6 +695,7 @@ public actor DataStore {
         deviceList = []
         eventList = []
         speedList = []
+        scanList = []
         state = State()
         claims = [:]
         lastRecord = [:]

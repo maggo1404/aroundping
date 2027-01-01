@@ -83,6 +83,9 @@ public protocol Tracerouting: Sendable {
 public protocol PortScanning: Sendable {
     /// TCP connect scan.
     func scan(host: String, ports: [UInt16], timeout: TimeInterval) -> AsyncThrowingStream<PortScanProgress, any Error>
+    /// The same for many addresses: port by port across all of them, so that every host is tried early.
+    /// Throws `.invalidInput` above `AddressRange.maximumProbes`.
+    func scan(range: AddressRange, ports: [UInt16], timeout: TimeInterval) -> AsyncThrowingStream<RangePortScanProgress, any Error>
 }
 
 public protocol DNSResolving: Sendable {

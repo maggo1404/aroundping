@@ -19,7 +19,7 @@ struct AboutView: View {
                 Text("Limits Set by iOS").readableHeader()
             }
             Section {
-                Text("Networks, devices and history stay on this iPhone. Speed test, public IP and connection checks contact internet servers when you use them.")
+                Text("Networks, devices, history and saved scans stay on this iPhone. Speed test, public IP and connection checks contact internet servers when you use them.")
             } header: {
                 Text("Privacy").readableHeader()
             }
