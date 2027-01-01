@@ -54,6 +54,7 @@ private let macB = "00:11:32:00:00:0B"
     @Test(arguments: [
         (device(2, netbios: "NAS-KELLER", ports: [445, 5000]), device(2, netbios: "DRUCKER-EG", ports: [9100])),
         (device(2, dns: "nas.office.example", ports: [445, 5000]), device(2, dns: "laptop-max.office.example", ports: [9100])),
+        (device(2, netbios: "PC-01", ports: [445, 5000]), device(2, netbios: "PC-02", ports: [9100])),
     ])
     func anotherDeviceAtTheAddressDoesNotTakeOverTheEntry(before: Device, after: Device) {
         var old = before
@@ -73,6 +74,8 @@ private let macB = "00:11:32:00:00:0B"
         (device(2, mac: macA, dns: "nas.office.example"), device(2, mac: macA, dns: "storage.office.example")),
         (device(2, dns: "nas.office.example"), device(2)),
         (device(2), device(2, dns: "nas.office.example")),
+        (device(2, dns: "nas.o.example"), device(2, dns: "nas.lan")),
+        (device(2, dns: "pc.o.example", netbios: "PC-01"), device(2, dns: "pc.o.example", netbios: "PC-02")),
     ])
     func theSameDeviceStillMatches(before: Device, after: Device) {
         let result = saved([before]).updated(with: [after], isComplete: true, at: later)

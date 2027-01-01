@@ -49,11 +49,16 @@ enum ScanMerge {
         /// Whether both describe themselves as different machines; a shared address then means it was handed on.
         func differs(_ o: Int, _ n: Int) -> Bool {
             if DataStore.contradicts(old[o].observation, new[n].observation) { return true }
-            let dns = (oldNames[o].filter { $0.hasPrefix("dns:") }, newNames[n].filter { $0.hasPrefix("dns:") })
-            guard !dns.0.isEmpty, !dns.1.isEmpty, dns.0 != dns.1 else { return false }
-            // A renamed DNS record is no new device if something else still identifies it.
+            // A renamed record is no new device if something else still identifies it.
             if let mac = new[n].observation.mac, old[o].observation.mac == mac || old[o].customMAC == mac { return false }
-            return oldNames[o].isDisjoint(with: newNames[n])
+            guard oldNames[o].isDisjoint(with: newNames[n]) else { return false }
+            func both(_ prefix: String, _ part: (String) -> Substring) -> Bool {
+                let a = Set(oldNames[o].filter { $0.hasPrefix(prefix) }.map(part))
+                let b = Set(newNames[n].filter { $0.hasPrefix(prefix) }.map(part))
+                return !a.isEmpty && !b.isEmpty && a != b
+            }
+            // NetBIOS names count exactly (PC-01 is not PC-02); of DNS names only the host, as suffixes get changed.
+            return both("netbios:") { $0[...] } || both("dns:") { $0.prefix { $0 != "." } }
         }
         pass { o, n in old[o].ip == new[n].ip && compatible(o, n) && !differs(o, n) }
 
