@@ -209,6 +209,23 @@ public actor DataStore {
         try replaceSavedScans(scanList.filter { $0.id != scan.id } + [scan])
     }
 
+    /// Merges a finished or stopped run into the stored scan as it is now, which another run or the user may have
+    /// changed meanwhile. A run older than the stored state only fills gaps. nil = the scan was deleted.
+    public func mergeSavedScan(_ id: UUID, found: [Device], isComplete: Bool, at date: Date) throws -> SavedRemoteScan? {
+        retryUnreadable()
+        // Not being able to look is different from the scan being gone.
+        guard !unreadable.contains(.savedScans) else { throw CocoaError(.fileReadNoPermission) }
+        guard let stored = scanList.first(where: { $0.id == id }) else { return nil }
+        var result = stored
+        if date < stored.updated {
+            result.devices = ScanMerge.addingOlder(to: stored, found: found, at: date)
+        } else {
+            result = stored.updated(with: found, isComplete: isComplete, at: date)
+        }
+        try replaceSavedScans(scanList.map { $0.id == id ? result : $0 })
+        return result
+    }
+
     public func renameSavedScan(_ id: UUID, to name: String?) throws {
         retryUnreadable()
         var scans = scanList

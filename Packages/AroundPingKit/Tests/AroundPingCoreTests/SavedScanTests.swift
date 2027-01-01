@@ -168,6 +168,39 @@ private let macB = "00:11:32:00:00:0B"
         #expect(await DataStore(directory: folder).savedScans().isEmpty)
     }
 
+    @Test func mergesIntoTheStoredRecordAndNeverRecreatesIt() async throws {
+        let folder = directory()
+        let store = DataStore(directory: folder)
+        let scan = saved([device(2)])
+        try await store.save(scan)
+        try await store.renameSavedScan(scan.id, to: "Office")
+        let result = try #require(try await store.mergeSavedScan(scan.id, found: [device(2), device(3)],
+                                                                 isComplete: true, at: later))
+        #expect(result.name == "Office" && result.updated == later && result.newDevices.count == 1)
+        #expect(await DataStore(directory: folder).savedScans() == [result])
+        try await store.deleteSavedScan(scan.id)
+        #expect(try await store.mergeSavedScan(scan.id, found: [device(4)], isComplete: true, at: later) == nil)
+        #expect(await DataStore(directory: folder).savedScans().isEmpty)
+    }
+
+    @Test func aLateOlderRunOnlyFillsGaps() async throws {
+        let store = DataStore(directory: directory())
+        let scan = saved([device(2), device(3)])
+        try await store.save(scan)
+        let newer = try #require(try await store.mergeSavedScan(
+            scan.id, found: [device(2, ports: [80], probed: [22, 80]), device(5)], isComplete: true, at: later))
+        let result = try #require(try await store.mergeSavedScan(
+            scan.id, found: [device(2, dns: "nas.office.example", ports: [22, 445], probed: [22, 445]),
+                             device(3), device(9)], isComplete: true, at: later - 60))
+        #expect(result.updated == later && result.isComplete)
+        let nas = result.devices[0].observation
+        #expect(nas.reverseDNSName == "nas.office.example" && nas.openPorts == [80, 445])
+        #expect(result.devices.map(\.ip.description) == ["10.1.2.2", "10.1.2.3", "10.1.2.5", "10.1.2.9"])
+        // 3 stays offline and 5 online; the late one is neither present nor new.
+        #expect(result.devices.map(\.isOnline) == [true, false, true, false])
+        #expect(result.newDevices.map(\.id) == newer.newDevices.map(\.id))
+    }
+
     @Test func dataWithoutTheFileLoadsAndACorruptFileIsSetAside() async throws {
         let folder = directory()
         let info = NetworkInfo(interface: "en0", kind: .wifi, localIP: IPv4("192.168.1.2")!,

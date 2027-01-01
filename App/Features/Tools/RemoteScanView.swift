@@ -23,7 +23,7 @@ private struct RemoteScanScreen: View {
     @AppStorage(AppSettings.remoteRange) private var range = ""
     @AppStorage(AppSettings.remoteDNSServer) private var dnsServer = ""
     @State private var scan: RemoteScan
-    @State private var selected: IPv4?
+    @State private var selected: RemoteDeviceView.Selection?
     @FocusState private var focus: Field?
     /// Counts scans, to bring the results into view once per start.
     @State private var starts = 0
@@ -115,7 +115,7 @@ private struct RemoteScanScreen: View {
         .labelStyle(AlignedLabelStyle())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $selected) { ip in RemoteDeviceView(scan: scan, ip: ip) }
+        .navigationDestination(item: $selected) { selection in RemoteDeviceView(scan: scan, selection: selection) }
         .toolbar {
             if !scan.devices.isEmpty && !scan.run.isRunning { ResultActions(text: report) }
         }
@@ -268,7 +268,11 @@ private struct RemoteScanScreen: View {
                       systemImage: "info.circle")
             }
             let new = Set(scan.saved?.newDevices.map(\.id) ?? [])
-            ForEach(scan.devices) { device in row(device, isNew: new.contains(device.id)) }
+            // A saved scan can hold a device that is gone and another one at its former address.
+            let shared = Set(Dictionary(grouping: scan.devices, by: \.ip).filter { $0.value.count > 1 }.keys)
+            ForEach(scan.devices) { device in
+                row(device, isNew: new.contains(device.id), sharesAddress: shared.contains(device.ip))
+            }
         } header: {
             Text("Results for \(scanned.description)").readableHeader()
         } footer: {
@@ -276,7 +280,7 @@ private struct RemoteScanScreen: View {
                 if scan.saved == nil {
                     Text("These results are kept only if you save them.")
                 } else {
-                    Text("Saved on this iPhone. Scanning the same range with the same DNS server updates it.")
+                    Text("Saved on this iPhone. “Update” in the saved scan refreshes it.")
                 }
             }
             .foregroundStyle(Color.explanatory)
@@ -348,10 +352,10 @@ private struct RemoteScanScreen: View {
         isSaving = true
     }
 
-    private func row(_ device: Device, isNew: Bool) -> some View {
+    private func row(_ device: Device, isNew: Bool, sharesAddress: Bool) -> some View {
         Button {
             focus = nil
-            selected = device.ip
+            selected = RemoteDeviceView.Selection(id: device.id, ip: device.ip)
         } label: {
             HStack(spacing: Theme.Spacing.small) {
                 DeviceRow(device: device, isNew: isNew)
@@ -363,7 +367,7 @@ private struct RemoteScanScreen: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("remote.row.\(device.ip.description)")
+        .accessibilityIdentifier("remote.row.\(device.ip.description)" + (sharesAddress ? ".\(device.id.uuidString)" : ""))
     }
 
     private var report: String {

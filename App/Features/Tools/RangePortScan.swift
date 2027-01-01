@@ -50,7 +50,7 @@ import Observation
             var probed: [IPv4: Set<UInt16>] = [:]
             var step: RangePortScanProgress?
             var published = ContinuousClock.now
-            func publish() {
+            @MainActor func publish() {
                 guard let self, self.generation == generation, let step else { return }
                 self.completed = step.completed
                 self.total = step.total

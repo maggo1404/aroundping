@@ -2,7 +2,14 @@ import Foundation
 
 /// Brings the devices of a saved remote scan up to date. The evidence rules are those of `DataStore`.
 enum ScanMerge {
-    static func devices(_ old: [Device], with found: [Device], isComplete: Bool, at date: Date) -> [Device] {
+    /// For a run that ended before the stored state: it adds unknown devices and missing evidence, nothing else.
+    static func addingOlder(to scan: SavedRemoteScan, found: [Device], at date: Date) -> [Device] {
+        devices(scan.devices, with: found, isComplete: scan.isComplete, at: date, outdated: true)
+    }
+
+    /// `isComplete` describes the newer of the two sides.
+    static func devices(_ old: [Device], with found: [Device], isComplete: Bool, at date: Date,
+                        outdated: Bool = false) -> [Device] {
         // One entry per address; a later observation replaces an earlier one.
         let new = Dictionary(found.map { ($0.ip, $0) }, uniquingKeysWith: { _, last in last }).values.sorted { $0.ip < $1.ip }
         let oldNames = old.map { names($0.observation) }
@@ -67,10 +74,18 @@ enum ScanMerge {
                 var device = new[n]
                 device.firstSeen = date
                 device.lastSeen = date
-                device.isOnline = true
+                // The newer run did not find it: only a partial one leaves open that it is there.
+                device.isOnline = !outdated || !isComplete && !old.contains { $0.ip == device.ip }
                 return device
             }
             var device = old[o]
+            if outdated {
+                // The stored evidence is the newer one and wins; the run only fills its gaps.
+                device.observation = DataStore.merged(new[n].observation, old[o].observation)
+                device.identity = DeviceClassifier.identify(device.observation)
+                device.lastSeen = max(device.lastSeen, date)
+                return device
+            }
             device.observation = DataStore.merged(old[o].observation, new[n].observation)
             device.identity = DeviceClassifier.identify(device.observation)
             device.isOnline = true
@@ -81,7 +96,7 @@ enum ScanMerge {
         for o in old.indices where !taken.contains(o) {
             var device = old[o]
             // Even a partial scan shows that a device is gone when another one answered at its address.
-            if isComplete || occupied.contains(device.ip) { device.isOnline = false }
+            if !outdated, isComplete || occupied.contains(device.ip) { device.isOnline = false }
             result.append(device)
         }
         return result.sorted { ($0.ip, $0.firstSeen) < ($1.ip, $1.firstSeen) }

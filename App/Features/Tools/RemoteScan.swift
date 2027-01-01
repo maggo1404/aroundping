@@ -23,8 +23,10 @@ import Observation
     private(set) var leftUnchanged = false
     /// Counts writes to the store, for lists that show them.
     private(set) var revision = 0
-    /// The run has results that are not in `saved` yet.
+    /// The run has results that were not handed to the store yet.
     private var isUnmerged = false
+    /// Merges the store has not answered yet.
+    private var pendingMerges = 0
     private var finished = Date.now
     private var model: AppModel?
     /// `Device` wants a network; this one is never a stored network.
@@ -45,7 +47,7 @@ import Observation
     /// The stored results once there are any. While they are being updated, additions show up at once.
     var devices: [Device] {
         guard let saved else { return found }
-        guard run.isRunning else { return saved.devices }
+        guard run.isRunning || pendingMerges > 0 else { return saved.devices }
         let known = Set(saved.devices.map(\.ip))
         return (saved.devices + found.filter { !known.contains($0.ip) }).sorted { $0.ip < $1.ip }
     }
@@ -119,34 +121,59 @@ import Observation
     func save(name: String) async {
         guard let subnet, let model else { return }
         let server = dnsServer, devices = found, complete = isComplete, date = finished
-        let existing = await model.store.savedScans().first { $0.subnet == subnet && $0.dnsServer == server }
-        var record = existing?.updated(with: devices, isComplete: complete, at: date)
-            ?? SavedRemoteScan(subnet: subnet, dnsServer: server, created: date, updated: date,
-                               isComplete: complete, devices: devices)
-        if !name.isEmpty { record.name = name }
+        let store = model.store
+        var record: SavedRemoteScan
         do {
-            try await model.store.save(record)
+            let existing = await store.savedScans().first { $0.subnet == subnet && $0.dnsServer == server }
+            if let existing,
+               let merged = try await store.mergeSavedScan(existing.id, found: devices, isComplete: complete, at: date) {
+                record = merged
+                if !name.isEmpty {
+                    try await store.renameSavedScan(merged.id, to: name)
+                    record.name = name
+                }
+            } else {
+                record = SavedRemoteScan(name: name.isEmpty ? nil : name, subnet: subnet, dnsServer: server,
+                                         created: date, updated: date, isComplete: complete, devices: devices)
+                try await store.save(record)
+            }
         } catch {
             model.storageProblem = .change
             return
         }
         // A scan of something else may have started meanwhile.
-        if self.subnet == subnet && dnsServer == server { saved = record }
+        if self.subnet == subnet && dnsServer == server {
+            saved = record
+            // The stored scan was updated after this run.
+            if record.updated > date { forgetRun() }
+        }
         revision += 1
     }
 
-    /// Follows renaming and deleting done in the list of saved scans.
+    /// Follows renaming, deleting and updating done elsewhere.
     func refresh(from records: [SavedRemoteScan]) {
-        guard !run.isRunning, let current = saved else { return }
+        // While a merge is on its way, its result is what counts.
+        guard !run.isRunning, pendingMerges == 0, let current = saved else { return }
         guard let record = records.first(where: { $0.id == current.id }) else {
             saved = nil
             return
         }
         if record.updated >= current.updated {
             saved = record
+            if record.updated > current.updated { forgetRun() }
         } else {
             saved?.name = record.name
         }
+    }
+
+    /// What the last run here had to say is outdated once the saved scan was updated elsewhere.
+    private func forgetRun() {
+        guard !run.isRunning else { return }
+        hasRun = false
+        leftUnchanged = false
+        dnsServerSilent = false
+        dnsServerDenied = false
+        run.clearError()
     }
 
     /// A run ended: by itself, with an error or stopped.
@@ -154,25 +181,21 @@ import Observation
         guard isUnmerged else { return }
         isUnmerged = false
         finished = .now
-        guard let saved, let model else { return }
+        guard let id = saved?.id, let model else { return }
         // No answer at all says more about the connection than about the devices.
         if found.allSatisfy(\.observation.isSelf) {
             leftUnchanged = true
             return
         }
-        let merged = saved.updated(with: found, isComplete: isComplete, at: finished)
-        self.saved = merged
+        let devices = found, complete = isComplete, date = finished
+        pendingMerges += 1
+        // The store merges into what it holds, which may be newer than what is shown here.
         Task {
-            // Renamed or deleted meanwhile: keep the new name, and do not bring a deleted scan back.
-            guard let current = await model.store.savedScans().first(where: { $0.id == merged.id }) else {
-                if self.saved?.id == merged.id { self.saved = nil }
-                return
-            }
-            var record = merged
-            record.name = current.name
-            if self.saved?.id == record.id { self.saved?.name = record.name }
+            defer { pendingMerges -= 1 }
             do {
-                try await model.store.save(record)
+                let record = try await model.store.mergeSavedScan(id, found: devices, isComplete: complete, at: date)
+                // nil: deleted meanwhile, and it stays deleted.
+                if saved?.id == id { saved = record }
                 revision += 1
             } catch {
                 model.storageProblem = .change
