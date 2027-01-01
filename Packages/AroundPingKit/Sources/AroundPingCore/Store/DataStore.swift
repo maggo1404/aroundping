@@ -530,7 +530,7 @@ public actor DataStore {
             let same = all.filter { cachedNames($0).contains(name) }
             if same.count == 1, possible.contains(same[0]) { return (same[0], .name) }
         }
-        return latest(here.filter { !contradicts(deviceList[$0].observation, o) }).map { ($0, .address) }
+        return latest(here.filter { !Self.contradicts(deviceList[$0].observation, o) }).map { ($0, .address) }
     }
 
     private static let genericNames: Set<String> = [
@@ -579,7 +579,7 @@ public actor DataStore {
     }
 
     /// Both sides describe themselves and disagree: the address was handed to another device.
-    private func contradicts(_ old: DeviceObservation, _ new: DeviceObservation) -> Bool {
+    static func contradicts(_ old: DeviceObservation, _ new: DeviceObservation) -> Bool {
         func differ(_ a: String?, _ b: String?) -> Bool {
             guard let a = a?.lowercased().filter({ $0.isLetter || $0.isNumber }),
                   let b = b?.lowercased().filter({ $0.isLetter || $0.isNumber }), !a.isEmpty, !b.isEmpty else { return false }
@@ -592,7 +592,7 @@ public actor DataStore {
         }
         // One host can run several UPnP servers, so their descriptions only count when nothing else agrees.
         let agrees = old.isGateway && new.isGateway
-            || Self.isAddOn(old.upnp) || Self.isAddOn(new.upnp)
+            || isAddOn(old.upnp) || isAddOn(new.upnp)
             || same(old.reverseDNSName, new.reverseDNSName) || same(old.mdnsName, new.mdnsName)
             || same(old.netbiosName, new.netbiosName) || same(old.upnp?.friendlyName, new.upnp?.friendlyName)
         if !agrees, differ(old.upnp?.manufacturer, new.upnp?.manufacturer)
@@ -600,8 +600,8 @@ public actor DataStore {
             return true
         }
         if let a = DeviceClassifier.appleKind(old), let b = DeviceClassifier.appleKind(new), a != b { return true }
-        for (a, b) in zip(Self.hostNames(old), Self.hostNames(new)) {
-            if let a, let b { return Self.baseName(a) != Self.baseName(b) }
+        for (a, b) in zip(hostNames(old), hostNames(new)) {
+            if let a, let b { return baseName(a) != baseName(b) }
         }
         return false
     }

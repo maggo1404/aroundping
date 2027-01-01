@@ -46,7 +46,16 @@ enum ScanMerge {
         pass { o, n in
             compatible(o, n) && oldNames[o].contains { oldCounts[$0] == 1 && newCounts[$0] == 1 && newNames[n].contains($0) }
         }
-        pass { o, n in old[o].ip == new[n].ip && compatible(o, n) }
+        /// Whether both describe themselves as different machines; a shared address then means it was handed on.
+        func differs(_ o: Int, _ n: Int) -> Bool {
+            if DataStore.contradicts(old[o].observation, new[n].observation) { return true }
+            let dns = (oldNames[o].filter { $0.hasPrefix("dns:") }, newNames[n].filter { $0.hasPrefix("dns:") })
+            guard !dns.0.isEmpty, !dns.1.isEmpty, dns.0 != dns.1 else { return false }
+            // A renamed DNS record is no new device if something else still identifies it.
+            if let mac = new[n].observation.mac, old[o].observation.mac == mac || old[o].customMAC == mac { return false }
+            return oldNames[o].isDisjoint(with: newNames[n])
+        }
+        pass { o, n in old[o].ip == new[n].ip && compatible(o, n) && !differs(o, n) }
 
         var result = new.indices.map { n in
             guard let o = match[n] else {
@@ -63,9 +72,11 @@ enum ScanMerge {
             device.lastSeen = date
             return device
         }
+        let occupied = Set(new.map(\.ip))
         for o in old.indices where !taken.contains(o) {
             var device = old[o]
-            if isComplete { device.isOnline = false }
+            // Even a partial scan shows that a device is gone when another one answered at its address.
+            if isComplete || occupied.contains(device.ip) { device.isOnline = false }
             result.append(device)
         }
         return result.sorted { ($0.ip, $0.firstSeen) < ($1.ip, $1.firstSeen) }

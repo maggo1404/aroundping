@@ -51,6 +51,34 @@ private let macB = "00:11:32:00:00:0B"
         #expect(result.devices.first { $0.id == old.id }?.lastSeen == start)
     }
 
+    @Test(arguments: [
+        (device(2, netbios: "NAS-KELLER", ports: [445, 5000]), device(2, netbios: "DRUCKER-EG", ports: [9100])),
+        (device(2, dns: "nas.office.example", ports: [445, 5000]), device(2, dns: "laptop-max.office.example", ports: [9100])),
+    ])
+    func anotherDeviceAtTheAddressDoesNotTakeOverTheEntry(before: Device, after: Device) {
+        var old = before
+        old.customName = "Keller"
+        for isComplete in [true, false] {
+            let result = saved([old]).updated(with: [after], isComplete: isComplete, at: later)
+            #expect(result.devices.count == 2)
+            let kept = result.devices.first { $0.id == old.id }
+            #expect(kept?.isOnline == false && kept?.customName == "Keller" && kept?.observation.openPorts == [445, 5000])
+            #expect(result.newDevices.map(\.observation.openPorts) == [[9100]])
+            #expect(result.newDevices.first?.customName == nil)
+        }
+    }
+
+    @Test(arguments: [
+        (device(2, dns: "nas.office.example", netbios: "NAS"), device(2, dns: "storage.office.example", netbios: "NAS")),
+        (device(2, mac: macA, dns: "nas.office.example"), device(2, mac: macA, dns: "storage.office.example")),
+        (device(2, dns: "nas.office.example"), device(2)),
+        (device(2), device(2, dns: "nas.office.example")),
+    ])
+    func theSameDeviceStillMatches(before: Device, after: Device) {
+        let result = saved([before]).updated(with: [after], isComplete: true, at: later)
+        #expect(result.devices.map(\.id) == [before.id])
+    }
+
     @Test func aSpecificNameFollowsTheDevice() {
         let nas = device(2, dns: "nas.office.example")
         let phone = device(3, dns: "iphone.office.example")
