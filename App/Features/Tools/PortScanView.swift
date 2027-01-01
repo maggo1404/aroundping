@@ -20,6 +20,8 @@ struct PortScanView: View {
 }
 
 private struct PortScanScreen: View {
+    private enum Field { case host, ports }
+
     private enum Preset: CaseIterable {
         case quick, common, custom
 
@@ -33,6 +35,10 @@ private struct PortScanScreen: View {
     }
 
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: Field?
+    /// Counts scans, to bring the results into view once per start.
+    @State private var starts = 0
     @State private var host: String
     @State private var preset = Preset.quick
     @AppStorage(AppSettings.customPortRange) private var range = AppSettings.defaultCustomPortRange
@@ -53,10 +59,25 @@ private struct PortScanScreen: View {
         self.recordsResults = recordsResults
     }
 
+    private static let statusID = "ports.status"
+
     var body: some View {
+        ScrollViewReader { proxy in
+            screen
+                .onChange(of: starts) {
+                    // One step later: the results do not exist yet in this update.
+                    Task {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.statusID, anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    private var screen: some View {
         List {
             Section {
                 HostField(host: $host, prompt: "Host name, IP address or range", onSubmit: start)
+                    .focused($focus, equals: .host)
                 Text("A range such as 192.168.1.0/24 or 192.168.1.10-50 checks many addresses.")
                     .font(.footnote)
                     .foregroundStyle(Color.explanatory)
@@ -73,6 +94,9 @@ private struct PortScanScreen: View {
                         TextField("22, 80, 443 or 8000-8100", text: $range)
                             .keyboardType(.numbersAndPunctuation)
                             .autocorrectionDisabled()
+                            .submitLabel(.go)
+                            .focused($focus, equals: .ports)
+                            .onSubmit { start() }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("ports.custom")
                     }
@@ -115,11 +139,20 @@ private struct PortScanScreen: View {
             ErrorSection(error: run.error ?? rangeScan.run.error)
             if let scanned = rangeScan.range {
                 rangeResults(scanned)
-            } else if let progress {
+            } else if progress != nil || run.isRunning {
                 Section {
-                    if run.isRunning {
-                        ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1))) {
-                            Text("\(progress.completed) of \(progress.total) ports checked")
+                    // A ForEach, because scrollTo finds its identifiers also before the lazy list has built the row.
+                    ForEach([Self.statusID], id: \.self) { _ in
+                        if let progress {
+                            if run.isRunning {
+                                ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1))) {
+                                    Text("\(progress.completed) of \(progress.total) ports checked")
+                                }
+                            } else {
+                                Text("\(progress.completed) of \(progress.total) ports checked")
+                            }
+                        } else {
+                            ProgressView("Starting scan")
                         }
                     }
                     ForEach(openPorts, id: \.self) { port in
@@ -130,7 +163,7 @@ private struct PortScanScreen: View {
                         }
                         .textSelection(.enabled)
                     }
-                    if openPorts.isEmpty && !run.isRunning && run.error == nil {
+                    if let progress, openPorts.isEmpty && !run.isRunning && run.error == nil {
                         if progress.completed >= progress.total && !progress.hostResponded {
                             Label("The device did not answer. It may be off, asleep or blocking every request.",
                                   systemImage: "questionmark.circle")
@@ -143,8 +176,6 @@ private struct PortScanScreen: View {
                 } header: {
                     Text("Open Ports").readableHeader()
                 }
-            } else if run.isRunning {
-                Section { ProgressView("Starting scan") }
             }
         }
         .scrollDismissesKeyboard(.immediately)
@@ -234,19 +265,21 @@ private struct PortScanScreen: View {
     @ViewBuilder
     private func rangeResults(_ scanned: AddressRange) -> some View {
         Section {
-            if rangeScan.run.isRunning {
-                if rangeScan.total > 0 {
-                    ProgressView(value: Double(rangeScan.completed), total: Double(rangeScan.total)) {
-                        Text("\(rangeScan.completed) of \(rangeScan.total) checks done")
+            ForEach([Self.statusID], id: \.self) { _ in
+                if rangeScan.run.isRunning {
+                    if rangeScan.total > 0 {
+                        ProgressView(value: Double(rangeScan.completed), total: Double(rangeScan.total)) {
+                            Text("\(rangeScan.completed) of \(rangeScan.total) checks done")
+                        }
+                    } else {
+                        ProgressView("Starting scan")
                     }
-                } else {
-                    ProgressView("Starting scan")
+                } else if !rangeScan.isComplete && rangeScan.run.error == nil {
+                    Text("Stopped before the scan was complete. The results are incomplete.")
                 }
-            } else if !rangeScan.isComplete && rangeScan.run.error == nil {
-                Text("Stopped before the scan was complete. The results are incomplete.")
+                Text("\(rangeScan.answered) hosts answered")
+                    .accessibilityIdentifier("ports.answered")
             }
-            Text("\(rangeScan.answered) hosts answered")
-                .accessibilityIdentifier("ports.answered")
             if rangeScan.hosts.isEmpty && rangeScan.isComplete && !rangeScan.run.isRunning {
                 if rangeScan.answered == 0 {
                     Label("No host answered. They may be off or blocking every request.", systemImage: "questionmark.circle")
@@ -328,6 +361,8 @@ private struct PortScanScreen: View {
     private func start() {
         let host = trimmedHost
         guard canStart, !isRunning, let ports else { return }
+        focus = nil
+        starts += 1
         if let addresses {
             progress = nil
             run = ToolRun()

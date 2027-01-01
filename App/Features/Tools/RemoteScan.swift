@@ -185,6 +185,8 @@ import Observation
         // No answer at all says more about the connection than about the devices.
         if found.allSatisfy(\.observation.isSelf) {
             leftUnchanged = true
+            // The stored scan may have been updated or deleted elsewhere during the run.
+            revision += 1
             return
         }
         let devices = found, complete = isComplete, date = finished

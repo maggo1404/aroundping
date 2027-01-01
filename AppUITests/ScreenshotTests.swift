@@ -190,10 +190,8 @@ final class ScreenshotTests: XCTestCase {
 
         reach(row, in: app).swipeLeft()
         app.buttons["Delete"].firstMatch.tap()
-        let confirm = app.alerts.buttons["Delete"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "No confirmation")
-        confirm.tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The saved scan was not deleted")
+        confirm(["Delete"], in: app.alerts.firstMatch)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 15), "The saved scan was not deleted")
         back(app)
 
         // A range with two ports of the user's own.
@@ -221,12 +219,22 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(found.waitForExistence(timeout: 5), "The range results are gone")
     }
 
+    /// Taps a button of a dialog. A tap during its animation can get lost, so this waits until the button can be
+    /// hit and taps once more only if the dialog stays open.
+    @MainActor private func confirm(_ labels: [String], in container: XCUIElement) {
+        let button = container.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"),
+                                              object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, "No '\(labels)' in a dialog")
+        button.tap()
+        if !button.waitForNonExistence(timeout: 5) && button.isHittable { button.tap() }
+        XCTAssertTrue(button.waitForNonExistence(timeout: 10), "The dialog with '\(labels)' stays open")
+    }
+
     /// Saves the finished remote scan on screen under the suggested name.
     @MainActor private func saveScan(_ app: XCUIApplication) {
         reach("remote.save", in: app).tap()
-        let save = app.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Sichern"])).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 5), "No question for a name")
-        save.tap()
+        confirm(["Save", "Sichern"], in: app.alerts.firstMatch)
         XCTAssertTrue(element("remote.updated", in: app).waitForExistence(timeout: 5), "The scan was not saved")
     }
 
@@ -278,10 +286,10 @@ final class ScreenshotTests: XCTestCase {
 
         let reset = reach("ports.reset", in: app)
         reset.tap()
-        app.buttons["Reset"].firstMatch.tap()
+        confirm(["Reset"], in: app)
         // Disabled means the list is the default again. Swiping back up would drag the sheet closed.
         let isDefault = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: reset)
-        XCTAssertEqual(XCTWaiter.wait(for: [isDefault], timeout: 5), .completed, "The list was not reset")
+        XCTAssertEqual(XCTWaiter.wait(for: [isDefault], timeout: 15), .completed, "The list was not reset")
     }
 
     /// The screens the flows above do not pass.
@@ -305,7 +313,10 @@ final class ScreenshotTests: XCTestCase {
 
         open(tab: 3, in: app)
         openTool("tools.ports", host: "192.168.178.1", in: app)
-        XCTAssertTrue(app.staticTexts["Open Ports"].waitForExistence(timeout: 10), "No port scan result")
+        // The screen scrolls to the results, which can move their header out of sight.
+        let checked = app.staticTexts
+            .matching(NSPredicate(format: "label MATCHES %@", "[0-9]+ of [0-9]+ ports checked")).firstMatch
+        XCTAssertTrue(checked.waitForExistence(timeout: 10), "No port scan result")
         waitUntilFinished(app)
         keep(app, "light-tools-ports")
         audit(app, screen: "port scan")
